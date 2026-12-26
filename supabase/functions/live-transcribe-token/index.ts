@@ -1,4 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { GoogleGenAI, Modality } from "npm:@google/genai";
 
 const cors = {
   "Access-Control-Allow-Origin": "*", // production: set your app's domain
@@ -44,41 +45,40 @@ Deno.serve(async (req) => {
     return reply({ error: "api_key_missing" }, 503);
   }
 
-  const model = "models/gemini-transcribe-live-1";
-  const expireTime = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+  try {
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: { apiVersion: "v1beta" },
+    });
+    const expireTime = new Date(Date.now() + 15 * 60 * 1000).toISOString();
 
-  const res = await fetch(
-    "https://generativelanguage.googleapis.com/v1beta/auth_tokens",
-    {
-      method: "POST",
-      headers: {
-        "x-goog-api-key": apiKey,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
+    const token = await ai.authTokens.create({
+      config: {
         uses: 1,
         expireTime,
         liveConnectConstraints: {
-          model,
+          model: "gemini-transcribe-live-1",
           config: {
-            responseModalities: ["TEXT"],
+            responseModalities: [Modality.TEXT],
             inputAudioTranscription: {
               languageCodes: [languageCode],
             },
           },
         },
-      }),
-    },
-  );
+      },
+    });
 
-  if (!res.ok) {
-    return reply({ error: "token_failed" }, 502);
+    if (!token?.name) {
+      return reply({ error: "token_failed" }, 502);
+    }
+
+    return reply({
+      token: token.name,
+      model: "models/gemini-transcribe-live-1",
+      languageCode,
+    });
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : "unknown";
+    return reply({ error: "token_failed", detail }, 502);
   }
-
-  const tokenData = await res.json();
-  if (!tokenData?.name) {
-    return reply({ error: "token_failed" }, 502);
-  }
-
-  return reply({ token: tokenData.name, model, languageCode });
 });
