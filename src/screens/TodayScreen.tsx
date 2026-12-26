@@ -7,6 +7,7 @@ import { EmptyState, ErrorState, SkeletonList } from "../components/States";
 import { AddLeadSheet } from "../components/AddLeadSheet";
 import { DraftMessageSheet } from "../components/DraftMessageSheet";
 import { LogFollowupSheet } from "../components/LogFollowupSheet";
+import { VoiceMemoSheet } from "../components/VoiceMemoSheet";
 import { asciiToBanglaDigits } from "../lib/bangla";
 import { classifyLeadDue } from "../lib/dates";
 import { fetchOpenLeads } from "../services/leads";
@@ -21,6 +22,7 @@ export function TodayScreen() {
   const [error, setError] = useState<string | null>(null);
 
   const [addOpen, setAddOpen] = useState(false);
+  const [memoOpen, setMemoOpen] = useState(false);
   const [draftLead, setDraftLead] = useState<Lead | null>(null);
   const [logLead, setLogLead] = useState<Lead | null>(null);
 
@@ -66,9 +68,14 @@ export function TodayScreen() {
     <AppShell>
       <div className="screen-header">
         <h1 className="screen-header__title">আজকের ফলো-আপ</h1>
-        <Button variant="primary" onClick={() => setAddOpen(true)}>
-          + নতুন লিড
-        </Button>
+        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+          <Button variant="secondary" onClick={() => setMemoOpen(true)}>
+            ভয়েস মেমো
+          </Button>
+          <Button variant="primary" onClick={() => setAddOpen(true)}>
+            + নতুন লিড
+          </Button>
+        </div>
       </div>
 
       {loading ? (
@@ -156,6 +163,12 @@ export function TodayScreen() {
         open={addOpen}
         onClose={() => setAddOpen(false)}
         onCreated={() => void load()}
+      />
+
+      <VoiceMemoSheet
+        open={memoOpen}
+        onClose={() => setMemoOpen(false)}
+        onSaved={() => void load()}
       />
 
       <DraftMessageSheet

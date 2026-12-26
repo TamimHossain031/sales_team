@@ -1,0 +1,111 @@
+.memo-items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.memo-item-card {
+  padding: var(--space-3);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line);
+  background-color: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.memo-item-card__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.memo-item-card__thumb {
+  width: 36px;
+  height: 36px;
+  border-radius: 6px;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  flex-shrink: 0;
+}
+
+.memo-item-card__select {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line);
+  background-color: var(--surface);
+  color: var(--ink);
+  font-size: var(--text-base);
+}
+
+.memo-item-card__remove {
+  min-width: 36px;
+  min-height: 36px;
+  border: none;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--late);
+  font-size: 20px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.memo-item-card__remove:hover {
+  background-color: var(--surface-hover);
+}
+
+.memo-item-card__nums {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: var(--space-2);
+}
+
+.memo-item-card__mini-label {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+
+.memo-item-card__input {
+  width: 100%;
+  min-height: 40px;
+  padding: 0 var(--space-2);
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background-color: var(--surface);
+  color: var(--ink);
+  font-size: var(--text-base);
+}
+
+.memo-item-card__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.memo-item-card__matched {
+  color: var(--done);
+  font-weight: 600;
+}
+
+.memo-total {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-3);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line);
+  background-color: var(--bg);
+  font-weight: 600;
+}
+
+.memo-total__amount {
+  font-size: var(--text-md);
+  color: var(--primary);
+}

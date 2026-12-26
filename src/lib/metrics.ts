@@ -1,15 +1,23 @@
-import type { Activity, Lead, Profile, TeamRepMetric } from "../types/database";
+import type {
+  Activity,
+  Lead,
+  Order,
+  Profile,
+  TeamRepMetric,
+} from "../types/database";
 import { addDhakaDays, getDhakaDateKey, isActivityOnTime } from "./dates";
 
 /**
- * Computes per-rep overdue count and 14-day on-time % (Asia/Dhaka).
- * Includes all reps plus any manager who has leads or activities.
+ * Computes per-rep overdue count, 14-day on-time % (Asia/Dhaka),
+ * and optional 14-day order memo counts/values.
+ * Includes all reps plus any manager who has leads, activities, or orders.
  */
 export function computeTeamMetrics(
   profiles: Profile[],
   leads: Lead[],
   activities: Activity[],
   now: Date = new Date(),
+  orders: Order[] = [],
 ): TeamRepMetric[] {
   const todayKey = getDhakaDateKey(now);
   const windowStartKey = addDhakaDays(todayKey, -14);
@@ -48,12 +56,32 @@ export function computeTeamMetrics(
     }
   }
 
+  const orderCountByOwner = new Map<string, number>();
+  const orderValueByOwner = new Map<string, number>();
+  const ownersWithOrders = new Set<string>();
+
+  for (const ord of orders) {
+    if (ord.status === "cancelled") continue;
+    const createdKey = getDhakaDateKey(ord.created_at);
+    if (createdKey < windowStartKey) continue;
+    ownersWithOrders.add(ord.owner_id);
+    orderCountByOwner.set(
+      ord.owner_id,
+      (orderCountByOwner.get(ord.owner_id) ?? 0) + 1,
+    );
+    orderValueByOwner.set(
+      ord.owner_id,
+      (orderValueByOwner.get(ord.owner_id) ?? 0) + (Number(ord.total_amount) || 0),
+    );
+  }
+
   const metrics: TeamRepMetric[] = profiles
     .filter(
       (p) =>
         p.role === "rep" ||
         ownersWithAnyLead.has(p.id) ||
-        authorsWithActivity.has(p.id),
+        authorsWithActivity.has(p.id) ||
+        ownersWithOrders.has(p.id),
     )
     .map((profile) => {
       const overdueCount = overdueByOwner.get(profile.id) ?? 0;
@@ -70,6 +98,8 @@ export function computeTeamMetrics(
         onTimeCount,
         totalLogged14d,
         onTimePercent,
+        orderCount14d: orderCountByOwner.get(profile.id) ?? 0,
+        orderValue14d: orderValueByOwner.get(profile.id) ?? 0,
       };
     });
 

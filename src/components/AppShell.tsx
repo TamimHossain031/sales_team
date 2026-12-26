@@ -71,6 +71,14 @@ export function AppShell({ wide = false, children }: AppShellProps) {
           >
             সব লিড
           </NavLink>
+          <NavLink
+            to="/products"
+            className={({ isActive }) =>
+              `app-nav__item ${isActive ? "app-nav__item--active" : ""}`
+            }
+          >
+            প্রোডাক্ট
+          </NavLink>
           {isManager && (
             <NavLink
               to="/team"

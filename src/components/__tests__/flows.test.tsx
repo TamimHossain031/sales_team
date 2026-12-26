@@ -8,24 +8,39 @@ import { LogFollowupSheet } from "../LogFollowupSheet";
 import { DraftMessageSheet } from "../DraftMessageSheet";
 import { AppShell } from "../AppShell";
 import { TeamScreen } from "../../screens/TeamScreen";
+import { VoiceMemoSheet } from "../VoiceMemoSheet";
 import type { Lead } from "../../types/database";
 
 const createLeadMock = vi.fn();
 const logFollowupMock = vi.fn();
 const requestDraftMessageMock = vi.fn();
 const fetchTeamDataMock = vi.fn();
+const fetchAllLeadsMock = vi.fn().mockResolvedValue([]);
 const getGeminiKeyStatusMock = vi.fn();
 const saveGeminiApiKeyMock = vi.fn();
 const clearGeminiApiKeyMock = vi.fn();
+
+const fetchProductsMock = vi.fn().mockResolvedValue([]);
+const fetchRecentOrders14dMock = vi.fn().mockResolvedValue([]);
+const parseVoiceMemoMock = vi.fn();
+const createOrderMemoMock = vi.fn();
 
 vi.mock("../../services/leads", () => ({
   createLead: (...args: unknown[]) => createLeadMock(...args),
   logFollowup: (...args: unknown[]) => logFollowupMock(...args),
   requestDraftMessage: (...args: unknown[]) => requestDraftMessageMock(...args),
   fetchTeamData: (...args: unknown[]) => fetchTeamDataMock(...args),
+  fetchAllLeads: (...args: unknown[]) => fetchAllLeadsMock(...args),
   getGeminiKeyStatus: (...args: unknown[]) => getGeminiKeyStatusMock(...args),
   saveGeminiApiKey: (...args: unknown[]) => saveGeminiApiKeyMock(...args),
   clearGeminiApiKey: (...args: unknown[]) => clearGeminiApiKeyMock(...args),
+}));
+
+vi.mock("../../services/catalog", () => ({
+  fetchProducts: (...args: unknown[]) => fetchProductsMock(...args),
+  fetchRecentOrders14d: (...args: unknown[]) => fetchRecentOrders14dMock(...args),
+  parseVoiceMemo: (...args: unknown[]) => parseVoiceMemoMock(...args),
+  createOrderMemo: (...args: unknown[]) => createOrderMemoMock(...args),
 }));
 
 const authState = {
@@ -344,5 +359,115 @@ describe("Core UI flows", () => {
       delete (window as unknown as { SpeechRecognition?: unknown })
         .SpeechRecognition;
     }
+  });
+
+  it("parses voice memo with AI fuzzy match, lets SR edit via product select, and saves", async () => {
+    const user = userEvent.setup();
+    fetchProductsMock.mockResolvedValueOnce([
+      {
+        id: "prod-1",
+        name: "প্রাণ ম্যাংগো জুস ২৫০ মি.লি.",
+        aliases: "আমের জুস",
+        category: "জুস",
+        unit: "পিস",
+        unit_price: 25,
+        image_url: null,
+        video_url: null,
+        is_active: true,
+        created_at: "2026-12-26T10:00:00+06:00",
+      },
+      {
+        id: "prod-2",
+        name: "প্রাণ লিচি ড্রিংক",
+        aliases: "লিচি",
+        category: "জুস",
+        unit: "পিস",
+        unit_price: 20,
+        image_url: null,
+        video_url: null,
+        is_active: true,
+        created_at: "2026-12-26T10:00:00+06:00",
+      },
+    ]);
+    fetchAllLeadsMock.mockResolvedValueOnce([sampleLead]);
+    parseVoiceMemoMock.mockResolvedValueOnce({
+      intent: "order",
+      shop_name: "রহিম ট্রেডার্স",
+      matched_lead_id: "lead-1",
+      next_followup_days: null,
+      note: "২৪ পিস আমের জুস",
+      items: [
+        {
+          product_id: "prod-1",
+          product_name: "প্রাণ ম্যাংগো জুস ২৫০ মি.লি.",
+          quantity: 24,
+          unit: "পিস",
+          unit_price: 25,
+          matched: true,
+        },
+      ],
+    });
+    createOrderMemoMock.mockResolvedValueOnce({
+      id: "ord-1",
+      owner_id: "rep-1",
+      lead_id: "lead-1",
+      shop_name: "রহিম ট্রেডার্স",
+      raw_note: "রহিম ট্রেডার্স ২৪ পিস আমের জুস",
+      total_amount: 480,
+      status: "confirmed",
+      created_at: "2026-12-26T10:00:00+06:00",
+      order_items: [
+        {
+          id: "oi-1",
+          order_id: "ord-1",
+          product_id: "prod-2",
+          product_name: "প্রাণ লিচি ড্রিংক",
+          quantity: 24,
+          unit: "পিস",
+          unit_price: 20,
+          line_total: 480,
+        },
+      ],
+    });
+
+    const onSaved = vi.fn();
+    render(
+      <ToastProvider>
+        <VoiceMemoSheet open onClose={vi.fn()} onSaved={onSaved} />
+      </ToastProvider>,
+    );
+
+    await user.type(
+      screen.getByLabelText("ভয়েসে অর্ডার বা দোকানের কথা বলুন"),
+      "রহিম ট্রেডার্স ২৪ পিস আমের জুস",
+    );
+    await user.click(screen.getByRole("button", { name: /AI দিয়ে মেমো বানান/ }));
+
+    const productSelect = await screen.findByLabelText("প্রোডাক্ট বাছাই");
+    expect(productSelect).toHaveValue("prod-1");
+
+    // SR edits product via select dropdown
+    await user.selectOptions(productSelect, "prod-2");
+    expect(productSelect).toHaveValue("prod-2");
+
+    await user.click(screen.getByRole("button", { name: "মেমো সেভ করুন" }));
+
+    await waitFor(() => {
+      expect(createOrderMemoMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          lead_id: "lead-1",
+          shop_name: "রহিম ট্রেডার্স",
+          items: [
+            expect.objectContaining({
+              product_id: "prod-2",
+              product_name: "প্রাণ লিচি ড্রিংক",
+              quantity: 24,
+              unit_price: 20,
+            }),
+          ],
+        }),
+      );
+    });
+    expect(onSaved).toHaveBeenCalledTimes(1);
   });
 });

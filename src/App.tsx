@@ -8,6 +8,7 @@ import { LoginScreen } from "./screens/LoginScreen";
 import { TodayScreen } from "./screens/TodayScreen";
 import { AllLeadsScreen } from "./screens/AllLeadsScreen";
 import { LeadDetailScreen } from "./screens/LeadDetailScreen";
+import { ProductsScreen } from "./screens/ProductsScreen";
 import { TeamScreen } from "./screens/TeamScreen";
 
 function RequireAuth({ children }: { children: ReactNode }) {
@@ -53,6 +54,14 @@ export function AppRoutes() {
         element={
           <RequireAuth>
             <LeadDetailScreen />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/products"
+        element={
+          <RequireAuth>
+            <ProductsScreen />
           </RequireAuth>
         }
       />

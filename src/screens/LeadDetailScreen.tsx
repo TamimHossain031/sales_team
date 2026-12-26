@@ -5,7 +5,8 @@ import { Button } from "../components/Button";
 import { EmptyState, ErrorState, SkeletonList } from "../components/States";
 import { LogFollowupSheet } from "../components/LogFollowupSheet";
 import { DraftMessageSheet } from "../components/DraftMessageSheet";
-import { formatBDT, STATUS_LABELS } from "../lib/bangla";
+import { VoiceMemoSheet } from "../components/VoiceMemoSheet";
+import { asciiToBanglaDigits, formatBDT, STATUS_LABELS } from "../lib/bangla";
 import {
   classifyLeadDue,
   formatDhakaDateTime,
@@ -13,27 +14,34 @@ import {
   isActivityOnTime,
 } from "../lib/dates";
 import { formatPhoneDisplay } from "../lib/phone";
+import { fetchOrdersForLead } from "../services/catalog";
 import { fetchLeadDetail } from "../services/leads";
-import type { LeadWithActivities } from "../types/database";
+import type { LeadWithActivities, OrderWithItems } from "../types/database";
 import "./LeadDetailScreen.css";
 
 export function LeadDetailScreen() {
   const { id } = useParams<{ id: string }>();
 
   const [lead, setLead] = useState<LeadWithActivities | null>(null);
+  const [orders, setOrders] = useState<OrderWithItems[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const [logOpen, setLogOpen] = useState(false);
   const [draftOpen, setDraftOpen] = useState(false);
+  const [memoOpen, setMemoOpen] = useState(false);
 
   const load = useCallback(async () => {
     if (!id) return;
     setLoading(true);
     setError(null);
     try {
-      const data = await fetchLeadDetail(id);
-      setLead(data);
+      const [leadData, ordersData] = await Promise.all([
+        fetchLeadDetail(id),
+        fetchOrdersForLead(id).catch(() => []),
+      ]);
+      setLead(leadData);
+      setOrders(ordersData);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "লিডের তথ্য লোড করা যায়নি।",
@@ -118,10 +126,44 @@ export function LeadDetailScreen() {
               <Button variant="primary" onClick={() => setLogOpen(true)}>
                 ফলো-আপ লগ করুন
               </Button>
+              <Button variant="secondary" onClick={() => setMemoOpen(true)}>
+                ভয়েস মেমো
+              </Button>
               <Button variant="secondary" onClick={() => setDraftOpen(true)}>
                 WhatsApp মেসেজ
               </Button>
             </div>
+          </section>
+
+          <section className="history-section" aria-label="অর্ডার মেমোসমূহ">
+            <h2 className="history-section__title">
+              অর্ডার মেমোসমূহ ({asciiToBanglaDigits(orders.length)})
+            </h2>
+            {orders.length === 0 ? (
+              <EmptyState title="এই দোকানের এখনো কোনো অর্ডার মেমো নেই" />
+            ) : (
+              <ul className="history-list">
+                {orders.map((order) => (
+                  <li key={order.id} className="history-item">
+                    <div className="history-item__meta tabular-nums">
+                      <span>{formatDhakaDateTime(order.created_at)}</span>
+                      {order.total_amount > 0 && (
+                        <strong>{formatBDT(order.total_amount)}</strong>
+                      )}
+                    </div>
+                    {order.order_items.map((item) => (
+                      <p key={item.id} className="tabular-nums">
+                        • {item.product_name} —{" "}
+                        {asciiToBanglaDigits(item.quantity)} {item.unit}
+                        {item.line_total !== null
+                          ? ` (${formatBDT(item.line_total)})`
+                          : ""}
+                      </p>
+                    ))}
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
 
           <section className="history-section" aria-label="ফলো-আপ ইতিহাস">
@@ -160,6 +202,13 @@ export function LeadDetailScreen() {
             lead={logOpen ? lead : null}
             onClose={() => setLogOpen(false)}
             onLogged={() => void load()}
+          />
+
+          <VoiceMemoSheet
+            open={memoOpen}
+            initialLead={lead}
+            onClose={() => setMemoOpen(false)}
+            onSaved={() => void load()}
           />
 
           <DraftMessageSheet

@@ -6,9 +6,10 @@ import { Input } from "../components/Input";
 import { EmptyState, ErrorState, SkeletonList } from "../components/States";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
-import { asciiToBanglaDigits } from "../lib/bangla";
+import { asciiToBanglaDigits, formatBDT } from "../lib/bangla";
 import { formatDhakaDateTime } from "../lib/dates";
 import { computeTeamMetrics } from "../lib/metrics";
+import { fetchRecentOrders14d } from "../services/catalog";
 import {
   clearGeminiApiKey,
   fetchTeamData,
@@ -16,7 +17,7 @@ import {
   saveGeminiApiKey,
   type GeminiKeyStatus,
 } from "../services/leads";
-import type { Activity, Lead, Profile } from "../types/database";
+import type { Activity, Lead, Order, Profile } from "../types/database";
 import "./TeamScreen.css";
 
 export function TeamScreen() {
@@ -26,6 +27,7 @@ export function TeamScreen() {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [leads, setLeads] = useState<Lead[]>([]);
   const [activities, setActivities] = useState<Activity[]>([]);
+  const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -47,10 +49,14 @@ export function TeamScreen() {
     setLoading(true);
     setError(null);
     try {
-      const data = await fetchTeamData();
+      const [data, recentOrders] = await Promise.all([
+        fetchTeamData(),
+        fetchRecentOrders14d().catch(() => []),
+      ]);
       setProfiles(data.profiles);
       setLeads(data.leads);
       setActivities(data.activities);
+      setOrders(recentOrders);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "টিমের তথ্য লোড করা যায়নি।",
@@ -68,8 +74,8 @@ export function TeamScreen() {
   }, [isManager, load, loadKeyStatus]);
 
   const metrics = useMemo(
-    () => computeTeamMetrics(profiles, leads, activities),
-    [profiles, leads, activities],
+    () => computeTeamMetrics(profiles, leads, activities, new Date(), orders),
+    [profiles, leads, activities, orders],
   );
 
   const handleSaveKey = async (e: FormEvent) => {
@@ -144,6 +150,9 @@ export function TeamScreen() {
                 <th scope="col" className="team-table__num">
                   সময়মতো (১৪ দিন)
                 </th>
+                <th scope="col" className="team-table__num">
+                  মেমো (১৪ দিন)
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -180,6 +189,22 @@ export function TeamScreen() {
                           {asciiToBanglaDigits(row.onTimeCount)}/
                           {asciiToBanglaDigits(row.totalLogged14d)}
                         </span>
+                      </>
+                    ) : (
+                      <span>—</span>
+                    )}
+                  </td>
+                  <td className="team-table__num tabular-nums">
+                    {(row.orderCount14d ?? 0) > 0 ? (
+                      <>
+                        <strong>
+                          {asciiToBanglaDigits(row.orderCount14d ?? 0)}টি
+                        </strong>
+                        {(row.orderValue14d ?? 0) > 0 && (
+                          <span className="team-ontime__detail">
+                            {formatBDT(row.orderValue14d ?? 0)}
+                          </span>
+                        )}
                       </>
                     ) : (
                       <span>—</span>
