@@ -7,20 +7,30 @@ import { AddLeadSheet } from "../AddLeadSheet";
 import { LogFollowupSheet } from "../LogFollowupSheet";
 import { DraftMessageSheet } from "../DraftMessageSheet";
 import { AppShell } from "../AppShell";
+import { TeamScreen } from "../../screens/TeamScreen";
 import type { Lead } from "../../types/database";
 
 const createLeadMock = vi.fn();
 const logFollowupMock = vi.fn();
 const requestDraftMessageMock = vi.fn();
+const fetchTeamDataMock = vi.fn();
+const getGeminiKeyStatusMock = vi.fn();
+const saveGeminiApiKeyMock = vi.fn();
+const clearGeminiApiKeyMock = vi.fn();
 
 vi.mock("../../services/leads", () => ({
   createLead: (...args: unknown[]) => createLeadMock(...args),
   logFollowup: (...args: unknown[]) => logFollowupMock(...args),
   requestDraftMessage: (...args: unknown[]) => requestDraftMessageMock(...args),
+  fetchTeamData: (...args: unknown[]) => fetchTeamDataMock(...args),
+  getGeminiKeyStatus: (...args: unknown[]) => getGeminiKeyStatusMock(...args),
+  saveGeminiApiKey: (...args: unknown[]) => saveGeminiApiKeyMock(...args),
+  clearGeminiApiKey: (...args: unknown[]) => clearGeminiApiKeyMock(...args),
 }));
 
 const authState = {
   isManager: false,
+  loading: false,
   signOut: vi.fn(),
 };
 
@@ -186,5 +196,44 @@ describe("Core UI flows", () => {
       </MemoryRouter>,
     );
     expect(screen.getByRole("link", { name: "টিম" })).toBeInTheDocument();
+  });
+
+  it("lets managers save Gemini API key on TeamScreen and shows masked status", async () => {
+    const user = userEvent.setup();
+    authState.isManager = true;
+    fetchTeamDataMock.mockResolvedValueOnce({
+      profiles: [{ id: "rep-1", full_name: "রহিম", role: "rep" }],
+      leads: [],
+      activities: [],
+    });
+    getGeminiKeyStatusMock
+      .mockResolvedValueOnce({ configured: false, last4: null, updated_at: null })
+      .mockResolvedValueOnce({
+        configured: true,
+        last4: "9876",
+        updated_at: "2026-12-26T10:00:00+06:00",
+      });
+    saveGeminiApiKeyMock.mockResolvedValueOnce(undefined);
+
+    render(
+      <ToastProvider>
+        <MemoryRouter>
+          <TeamScreen />
+        </MemoryRouter>
+      </ToastProvider>,
+    );
+
+    expect(await screen.findByText("সেট করা হয়নি")).toBeInTheDocument();
+
+    const input = screen.getByLabelText("Gemini API Key");
+    await user.type(input, "AIzaSyTestKey1234569876");
+    await user.click(screen.getByRole("button", { name: "API Key সেভ করুন" }));
+
+    await waitFor(() => {
+      expect(saveGeminiApiKeyMock).toHaveBeenCalledWith("AIzaSyTestKey1234569876");
+    });
+
+    expect(await screen.findByText("সেট করা আছে (••••9876)")).toBeInTheDocument();
+    expect(input).toHaveValue("");
   });
 });

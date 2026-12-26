@@ -128,16 +128,52 @@ export async function logFollowup(input: LogFollowupInput): Promise<void> {
   }
 }
 
+export interface GeminiKeyStatus {
+  configured: boolean;
+  last4: string | null;
+  updated_at: string | null;
+}
+
 export async function requestDraftMessage(leadId: string): Promise<string> {
   const { data, error } = await supabase.functions.invoke("draft-message", {
     body: { lead_id: leadId },
   });
+
+  if (data && typeof data.error === "string" && data.error === "api_key_missing") {
+    throw new Error(
+      "Gemini API Key সেট করা হয়নি। ম্যানেজার টিম পেজ থেকে API Key যোগ করতে পারবেন।",
+    );
+  }
 
   if (error || !data || typeof data.draft !== "string") {
     throw new Error("মেসেজ তৈরি করা যায়নি। আবার চেষ্টা করুন বা নিজে লিখুন।");
   }
 
   return data.draft;
+}
+
+export async function getGeminiKeyStatus(): Promise<GeminiKeyStatus> {
+  const { data, error } = await supabase.rpc("get_gemini_key_status");
+  if (error || !data) {
+    throw new Error("API Key-এর তথ্য লোড করা যায়নি।");
+  }
+  return data as GeminiKeyStatus;
+}
+
+export async function saveGeminiApiKey(apiKey: string): Promise<void> {
+  const { error } = await supabase.rpc("set_gemini_api_key", {
+    p_api_key: apiKey.trim(),
+  });
+  if (error) {
+    throw new Error("Gemini API Key সেভ করা যায়নি। সঠিক Key দিয়ে আবার চেষ্টা করুন।");
+  }
+}
+
+export async function clearGeminiApiKey(): Promise<void> {
+  const { error } = await supabase.rpc("clear_gemini_api_key");
+  if (error) {
+    throw new Error("Gemini API Key মুছে ফেলা যায়নি।");
+  }
 }
 
 export async function fetchTeamData(): Promise<{
