@@ -134,12 +134,37 @@ export interface GeminiKeyStatus {
   updated_at: string | null;
 }
 
+async function readFunctionErrorCode(
+  data: unknown,
+  error: unknown,
+): Promise<string | null> {
+  if (data && typeof data === "object" && "error" in data) {
+    const code = (data as { error?: unknown }).error;
+    if (typeof code === "string") return code;
+  }
+  if (
+    error &&
+    typeof error === "object" &&
+    "context" in error &&
+    error.context instanceof Response
+  ) {
+    try {
+      const json = (await error.context.clone().json()) as { error?: unknown };
+      if (typeof json.error === "string") return json.error;
+    } catch {
+      // ignore non-JSON error body
+    }
+  }
+  return null;
+}
+
 export async function requestDraftMessage(leadId: string): Promise<string> {
   const { data, error } = await supabase.functions.invoke("draft-message", {
     body: { lead_id: leadId },
   });
 
-  if (data && typeof data.error === "string" && data.error === "api_key_missing") {
+  const errCode = await readFunctionErrorCode(data, error);
+  if (errCode === "api_key_missing") {
     throw new Error(
       "Gemini API Key সেট করা হয়নি। ম্যানেজার টিম পেজ থেকে API Key যোগ করতে পারবেন।",
     );
@@ -187,7 +212,8 @@ export async function transcribeVoiceNote(
     },
   });
 
-  if (data && typeof data.error === "string" && data.error === "api_key_missing") {
+  const errCode = await readFunctionErrorCode(data, error);
+  if (errCode === "api_key_missing") {
     throw new Error(
       "ভয়েস ট্রান্সক্রিপশনের জন্য Gemini API Key সেট করা হয়নি। ম্যানেজার টিম পেজ থেকে API Key যোগ করতে পারবেন।",
     );

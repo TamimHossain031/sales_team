@@ -77,6 +77,7 @@ export function VoiceNoteButton({
   const [state, setState] = useState<"idle" | "listening" | "transcribing">(
     "idle",
   );
+  const [fallbackToRecorder, setFallbackToRecorder] = useState(false);
   const [interimText, setInterimText] = useState("");
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -93,6 +94,7 @@ export function VoiceNoteButton({
     Boolean(navigator.mediaDevices?.getUserMedia) &&
     typeof MediaRecorder !== "undefined";
 
+  const useWebSpeech = Boolean(speechCtor) && !fallbackToRecorder;
   const isSupported = Boolean(speechCtor || hasMediaRecorder);
 
   const clearTimer = useCallback(() => {
@@ -143,66 +145,6 @@ export function VoiceNoteButton({
       stopStream();
     };
   }, [clearTimer, stopStream]);
-
-  const startWebSpeech = () => {
-    const Ctor = getSpeechRecognitionCtor();
-    if (!Ctor) return;
-
-    setError(null);
-    setInterimText("");
-
-    const recognition = new Ctor();
-    recognition.lang = "bn-BD";
-    recognition.continuous = true;
-    recognition.interimResults = true;
-
-    recognition.onresult = (event) => {
-      let finalChunk = "";
-      let interimChunk = "";
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const res = event.results[i];
-        const text = res[0]?.transcript ?? "";
-        if (res.isFinal) {
-          finalChunk += text;
-        } else {
-          interimChunk += text;
-        }
-      }
-      setInterimText(interimChunk.trim());
-      if (finalChunk.trim()) {
-        onTranscript(finalChunk.trim());
-      }
-    };
-
-    recognition.onerror = (event) => {
-      if (event.error === "not-allowed" || event.error === "service-not-allowed") {
-        setError("মাইক্রোফোনের অনুমতি দিন, তারপর আবার চেষ্টা করুন।");
-      } else if (event.error === "no-speech") {
-        setError("কোনো কথা শোনা যায়নি। আবার চেষ্টা করুন।");
-      } else if (event.error !== "aborted") {
-        setError("ভয়েস ইনপুট ব্যর্থ হয়েছে। আবার চেষ্টা করুন বা টাইপ করুন।");
-      }
-      setState("idle");
-      setInterimText("");
-      recognitionRef.current = null;
-    };
-
-    recognition.onend = () => {
-      setState("idle");
-      setInterimText("");
-      recognitionRef.current = null;
-    };
-
-    recognitionRef.current = recognition;
-    try {
-      recognition.start();
-      setState("listening");
-    } catch {
-      setError("ভয়েস চালু করা যায়নি। আবার চেষ্টা করুন।");
-      setState("idle");
-      recognitionRef.current = null;
-    }
-  };
 
   const startMediaRecorder = async () => {
     setError(null);
@@ -281,6 +223,93 @@ export function VoiceNoteButton({
     }
   };
 
+  const startWebSpeech = () => {
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) return;
+
+    setError(null);
+    setInterimText("");
+
+    const recognition = new Ctor();
+    recognition.lang = "bn-BD";
+    recognition.continuous = true;
+    recognition.interimResults = true;
+
+    let switchedToFallback = false;
+
+    recognition.onresult = (event) => {
+      let finalChunk = "";
+      let interimChunk = "";
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const res = event.results[i];
+        const text = res[0]?.transcript ?? "";
+        if (res.isFinal) {
+          finalChunk += text;
+        } else {
+          interimChunk += text;
+        }
+      }
+      setInterimText(interimChunk.trim());
+      if (finalChunk.trim()) {
+        onTranscript(finalChunk.trim());
+      }
+    };
+
+    recognition.onerror = (event) => {
+      // Chromium forks (Brave, Arc, Edge, etc.) often fail Web Speech API with
+      // "network" or "service-not-allowed". Seamlessly switch to MediaRecorder + Gemini.
+      if (
+        hasMediaRecorder &&
+        (event.error === "network" ||
+          event.error === "service-not-allowed" ||
+          event.error === "language-not-supported" ||
+          event.error === "bad-grammar")
+      ) {
+        switchedToFallback = true;
+        recognitionRef.current = null;
+        setFallbackToRecorder(true);
+        setInterimText("");
+        void startMediaRecorder();
+        return;
+      }
+
+      if (event.error === "not-allowed") {
+        setError("মাইক্রোফোনের অনুমতি দিন, তারপর আবার চেষ্টা করুন।");
+      } else if (event.error === "audio-capture") {
+        setError("কোনো মাইক্রোফোন পাওয়া যায়নি। মাইক্রোফোন সংযুক্ত আছে কিনা দেখুন।");
+      } else if (event.error === "no-speech") {
+        setError("কোনো কথা শোনা যায়নি। আবার চেষ্টা করুন।");
+      } else if (event.error !== "aborted") {
+        setError("ভয়েস ইনপুট ব্যর্থ হয়েছে। আবার চেষ্টা করুন বা টাইপ করুন।");
+      }
+      setState("idle");
+      setInterimText("");
+      recognitionRef.current = null;
+    };
+
+    recognition.onend = () => {
+      if (switchedToFallback) return;
+      setState("idle");
+      setInterimText("");
+      recognitionRef.current = null;
+    };
+
+    recognitionRef.current = recognition;
+    try {
+      recognition.start();
+      setState("listening");
+    } catch {
+      recognitionRef.current = null;
+      if (hasMediaRecorder) {
+        setFallbackToRecorder(true);
+        void startMediaRecorder();
+      } else {
+        setError("ভয়েস চালু করা যায়নি। আবার চেষ্টা করুন।");
+        setState("idle");
+      }
+    }
+  };
+
   if (!isSupported) return null;
 
   const handleToggle = () => {
@@ -290,7 +319,7 @@ export function VoiceNoteButton({
     }
     if (state === "transcribing") return;
 
-    if (speechCtor) {
+    if (useWebSpeech) {
       startWebSpeech();
     } else {
       void startMediaRecorder();
@@ -315,7 +344,7 @@ export function VoiceNoteButton({
             <>
               <span className="voice-note__dot" aria-hidden="true" />
               <span>
-                {speechCtor
+                {useWebSpeech
                   ? "শুনছি... থামাতে ট্যাপ করুন"
                   : `রেকর্ড হচ্ছে ${formattedTimer} — থামান`}
               </span>
