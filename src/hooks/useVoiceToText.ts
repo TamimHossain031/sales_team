@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { asciiToBanglaDigits } from "../lib/bangla";
 import { transcribeVoiceNote } from "../services/leads";
-import "./VoiceNoteButton.css";
+
+export type VoiceLang = "bn-BD" | "en-US";
+export type VoiceStatus = "idle" | "recording" | "processing";
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -63,30 +64,40 @@ function blobToBase64(blob: Blob): Promise<string> {
   });
 }
 
-interface VoiceNoteButtonProps {
-  onTranscript: (text: string) => void;
-  disabled?: boolean;
-}
-
 const MAX_RECORD_SECONDS = 60;
 
-export function VoiceNoteButton({
-  onTranscript,
+export interface UseVoiceToTextOptions {
+  defaultLang?: VoiceLang;
+  onFinalTranscript: (text: string) => void;
+  disabled?: boolean;
+  enableShortcut?: boolean;
+}
+
+export function useVoiceToText({
+  defaultLang = "bn-BD",
+  onFinalTranscript,
   disabled = false,
-}: VoiceNoteButtonProps) {
-  const [state, setState] = useState<"idle" | "listening" | "transcribing">(
-    "idle",
-  );
-  const [fallbackToRecorder, setFallbackToRecorder] = useState(false);
+  enableShortcut = true,
+}: UseVoiceToTextOptions) {
+  const [lang, setLang] = useState<VoiceLang>(defaultLang);
+  const [status, setStatus] = useState<VoiceStatus>("idle");
   const [interimText, setInterimText] = useState("");
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [fallbackToRecorder, setFallbackToRecorder] = useState(false);
+
+  const onFinalRef = useRef(onFinalTranscript);
+  onFinalRef.current = onFinalTranscript;
+
+  const langRef = useRef(lang);
+  langRef.current = lang;
 
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
+  const finalizedIndexRef = useRef<number>(0);
 
   const speechCtor = getSpeechRecognitionCtor();
   const hasMediaRecorder =
@@ -111,43 +122,30 @@ export function VoiceNoteButton({
     }
   }, []);
 
-  const stopActive = useCallback(() => {
+  const stopRecording = useCallback(() => {
     clearTimer();
+
     if (recognitionRef.current) {
+      setStatus("processing");
       try {
         recognitionRef.current.stop();
       } catch {
-        // ignore if already stopped
+        setStatus("idle");
+        setInterimText("");
+        recognitionRef.current = null;
       }
-      recognitionRef.current = null;
+      return;
     }
+
     if (recorderRef.current && recorderRef.current.state !== "inactive") {
+      setStatus("processing");
       recorderRef.current.stop();
     }
   }, [clearTimer]);
 
-  // Cleanup mic resources on unmount
-  useEffect(() => {
-    return () => {
-      clearTimer();
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.abort();
-        } catch {
-          // ignore
-        }
-        recognitionRef.current = null;
-      }
-      if (recorderRef.current && recorderRef.current.state !== "inactive") {
-        recorderRef.current.onstop = null;
-        recorderRef.current.stop();
-      }
-      stopStream();
-    };
-  }, [clearTimer, stopStream]);
-
-  const startMediaRecorder = async () => {
+  const startMediaRecorder = useCallback(async () => {
     setError(null);
+    setInterimText("");
     setSeconds(0);
     chunksRef.current = [];
 
@@ -179,16 +177,20 @@ export function VoiceNoteButton({
         chunksRef.current = [];
 
         if (blob.size === 0) {
-          setState("idle");
+          setStatus("idle");
           return;
         }
 
-        setState("transcribing");
+        setStatus("processing");
         try {
           const base64 = await blobToBase64(blob);
-          const text = await transcribeVoiceNote(base64, recordedMime);
+          const text = await transcribeVoiceNote(
+            base64,
+            recordedMime,
+            langRef.current,
+          );
           if (text.trim()) {
-            onTranscript(text.trim());
+            onFinalRef.current(text.trim());
           } else {
             setError("কোনো কথা বোঝা যায়নি। আবার চেষ্টা করুন।");
           }
@@ -199,19 +201,19 @@ export function VoiceNoteButton({
               : "ভয়েস থেকে লেখা তৈরি করা যায়নি।",
           );
         } finally {
-          setState("idle");
+          setStatus("idle");
         }
       };
 
       recorderRef.current = recorder;
       recorder.start();
-      setState("listening");
+      setStatus("recording");
 
       timerRef.current = window.setInterval(() => {
         setSeconds((prev) => {
           const next = prev + 1;
           if (next >= MAX_RECORD_SECONDS) {
-            stopActive();
+            stopRecording();
           }
           return next;
         });
@@ -219,19 +221,20 @@ export function VoiceNoteButton({
     } catch {
       stopStream();
       setError("মাইক্রোফোনের অনুমতি দিন, তারপর আবার চেষ্টা করুন।");
-      setState("idle");
+      setStatus("idle");
     }
-  };
+  }, [clearTimer, stopRecording, stopStream]);
 
-  const startWebSpeech = () => {
+  const startWebSpeech = useCallback(() => {
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) return;
 
     setError(null);
     setInterimText("");
+    finalizedIndexRef.current = 0;
 
     const recognition = new Ctor();
-    recognition.lang = "bn-BD";
+    recognition.lang = langRef.current;
     recognition.continuous = true;
     recognition.interimResults = true;
 
@@ -240,24 +243,27 @@ export function VoiceNoteButton({
     recognition.onresult = (event) => {
       let finalChunk = "";
       let interimChunk = "";
-      for (let i = event.resultIndex; i < event.results.length; i++) {
+
+      const startIdx = Math.max(event.resultIndex, finalizedIndexRef.current);
+      for (let i = startIdx; i < event.results.length; i++) {
         const res = event.results[i];
-        const text = res[0]?.transcript ?? "";
+        const transcript = res[0]?.transcript ?? "";
         if (res.isFinal) {
-          finalChunk += text;
+          finalChunk += transcript;
+          finalizedIndexRef.current = i + 1;
         } else {
-          interimChunk += text;
+          interimChunk += transcript;
         }
       }
+
       setInterimText(interimChunk.trim());
       if (finalChunk.trim()) {
-        onTranscript(finalChunk.trim());
+        onFinalRef.current(finalChunk.trim());
       }
     };
 
     recognition.onerror = (event) => {
-      // Chromium forks (Brave, Arc, Edge, etc.) often fail Web Speech API with
-      // "network" or "service-not-allowed". Seamlessly switch to MediaRecorder + Gemini.
+      // Seamlessly switch to MediaRecorder + Gemini if browser Web Speech service fails
       if (
         hasMediaRecorder &&
         (event.error === "network" ||
@@ -276,20 +282,21 @@ export function VoiceNoteButton({
       if (event.error === "not-allowed") {
         setError("মাইক্রোফোনের অনুমতি দিন, তারপর আবার চেষ্টা করুন।");
       } else if (event.error === "audio-capture") {
-        setError("কোনো মাইক্রোফোন পাওয়া যায়নি। মাইক্রোফোন সংযুক্ত আছে কিনা দেখুন।");
+        setError("কোনো মাইক্রোফোন পাওয়া যায়নি। মাইক্রোফোন চেক করুন।");
       } else if (event.error === "no-speech") {
-        setError("কোনো কথা শোনা যায়নি। আবার চেষ্টা করুন।");
+        setError("নীরবতা থাকায় ভয়েস বন্ধ হয়েছে। আবার বলতে ট্যাপ করুন।");
       } else if (event.error !== "aborted") {
-        setError("ভয়েস ইনপুট ব্যর্থ হয়েছে। আবার চেষ্টা করুন বা টাইপ করুন।");
+        setError("ভয়েস ইনপুট ব্যর্থ হয়েছে। আবার চেষ্টা করুন।");
       }
-      setState("idle");
+
+      setStatus("idle");
       setInterimText("");
       recognitionRef.current = null;
     };
 
     recognition.onend = () => {
       if (switchedToFallback) return;
-      setState("idle");
+      setStatus("idle");
       setInterimText("");
       recognitionRef.current = null;
     };
@@ -297,7 +304,7 @@ export function VoiceNoteButton({
     recognitionRef.current = recognition;
     try {
       recognition.start();
-      setState("listening");
+      setStatus("recording");
     } catch {
       recognitionRef.current = null;
       if (hasMediaRecorder) {
@@ -305,73 +312,84 @@ export function VoiceNoteButton({
         void startMediaRecorder();
       } else {
         setError("ভয়েস চালু করা যায়নি। আবার চেষ্টা করুন।");
-        setState("idle");
+        setStatus("idle");
       }
     }
-  };
+  }, [hasMediaRecorder, startMediaRecorder]);
 
-  if (!isSupported) return null;
-
-  const handleToggle = () => {
-    if (state === "listening") {
-      stopActive();
+  const startRecording = useCallback(() => {
+    if (disabled || status !== "idle") return;
+    if (!isSupported) {
+      setError("এই ব্রাউজারে ভয়েস ইনপুট সাপোর্ট করে না।");
       return;
     }
-    if (state === "transcribing") return;
-
     if (useWebSpeech) {
       startWebSpeech();
     } else {
       void startMediaRecorder();
     }
+  }, [disabled, isSupported, startMediaRecorder, startWebSpeech, status, useWebSpeech]);
+
+  const toggleRecording = useCallback(() => {
+    if (disabled || status === "processing") return;
+    if (status === "recording") {
+      stopRecording();
+    } else {
+      startRecording();
+    }
+  }, [disabled, startRecording, status, stopRecording]);
+
+  const toggleLang = useCallback(() => {
+    setLang((prev) => (prev === "bn-BD" ? "en-US" : "bn-BD"));
+  }, []);
+
+  // Keyboard shortcut: Ctrl+M toggles voice recording
+  useEffect(() => {
+    if (!enableShortcut || disabled || !isSupported) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === "m") {
+        e.preventDefault();
+        toggleRecording();
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [disabled, enableShortcut, isSupported, toggleRecording]);
+
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      clearTimer();
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.abort();
+        } catch {
+          // ignore
+        }
+        recognitionRef.current = null;
+      }
+      if (recorderRef.current && recorderRef.current.state !== "inactive") {
+        recorderRef.current.onstop = null;
+        recorderRef.current.stop();
+      }
+      stopStream();
+    };
+  }, [clearTimer, stopStream]);
+
+  return {
+    lang,
+    setLang,
+    toggleLang,
+    status,
+    interimText,
+    seconds,
+    error,
+    isSupported,
+    useWebSpeech,
+    startRecording,
+    stopRecording,
+    toggleRecording,
   };
-
-  const formattedTimer = `${asciiToBanglaDigits(Math.floor(seconds / 60))}:${asciiToBanglaDigits(
-    String(seconds % 60).padStart(2, "0"),
-  )}`;
-
-  return (
-    <div className="voice-note">
-      <div className="voice-note__bar">
-        <button
-          type="button"
-          className={`voice-note__btn ${state === "listening" ? "voice-note__btn--recording" : ""}`}
-          disabled={disabled || state === "transcribing"}
-          aria-pressed={state === "listening"}
-          onClick={handleToggle}
-        >
-          {state === "listening" ? (
-            <>
-              <span className="voice-note__dot" aria-hidden="true" />
-              <span>
-                {useWebSpeech
-                  ? "শুনছি... থামাতে ট্যাপ করুন"
-                  : `রেকর্ড হচ্ছে ${formattedTimer} — থামান`}
-              </span>
-            </>
-          ) : state === "transcribing" ? (
-            <span>ভয়েস থেকে লেখা হচ্ছে...</span>
-          ) : (
-            <span>🎤 ভয়েস দিয়ে বলুন</span>
-          )}
-        </button>
-
-        {state === "idle" && (
-          <span className="voice-note__status">বাংলায় বলুন</span>
-        )}
-      </div>
-
-      {interimText && (
-        <p className="voice-note__interim" aria-live="polite">
-          শুনছি: {interimText}
-        </p>
-      )}
-
-      {error && (
-        <p className="field__error" role="alert">
-          {error}
-        </p>
-      )}
-    </div>
-  );
 }

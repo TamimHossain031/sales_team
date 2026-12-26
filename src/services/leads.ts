@@ -204,11 +204,13 @@ export async function clearGeminiApiKey(): Promise<void> {
 export async function transcribeVoiceNote(
   audioBase64: string,
   mimeType: string,
+  languageCode: "bn-BD" | "en-US" = "bn-BD",
 ): Promise<string> {
   const { data, error } = await supabase.functions.invoke("transcribe-note", {
     body: {
       audio_base64: audioBase64,
       mime_type: mimeType,
+      language_code: languageCode,
     },
   });
 

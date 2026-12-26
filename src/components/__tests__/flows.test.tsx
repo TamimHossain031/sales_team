@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { ToastProvider } from "../../context/ToastContext";
@@ -237,7 +237,7 @@ describe("Core UI flows", () => {
     expect(input).toHaveValue("");
   });
 
-  it("dictates Bangla voice note into LogFollowupSheet via SpeechRecognition", async () => {
+  it("streams interim/final voice text, toggles language, and supports Ctrl+M", async () => {
     const user = userEvent.setup();
     let latestInstance: {
       lang: string;
@@ -279,24 +279,54 @@ describe("Core UI flows", () => {
         </ToastProvider>,
       );
 
-      const voiceBtn = screen.getByRole("button", { name: /ভয়েস দিয়ে বলুন/ });
-      await user.click(voiceBtn);
+      // Language defaults to বাংলা (bn-BD), can toggle to EN (en-US) and back
+      const langBtn = screen.getByRole("button", { name: "বাংলা" });
+      await user.click(langBtn);
+      expect(screen.getByRole("button", { name: "EN" })).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "EN" }));
+      expect(screen.getByRole("button", { name: "বাংলা" })).toBeInTheDocument();
+
+      // Start recording via Ctrl+M shortcut
+      await user.keyboard("{Control>}m{/Control}");
 
       expect(latestInstance).not.toBeNull();
       expect(latestInstance!.lang).toBe("bn-BD");
       expect(latestInstance!.start).toHaveBeenCalledTimes(1);
 
-      // Simulate final Bangla speech result
-      latestInstance!.onresult?.({
-        resultIndex: 0,
-        results: {
-          length: 1,
-          0: {
-            isFinal: true,
+      // Recording button shows Stop Recording (Ctrl+M) tooltip/aria-label
+      expect(
+        screen.getByRole("button", { name: "Stop Recording (Ctrl+M)" }),
+      ).toBeInTheDocument();
+
+      // Stream interim text first (shown in muted interim area)
+      act(() => {
+        latestInstance!.onresult?.({
+          resultIndex: 0,
+          results: {
             length: 1,
-            0: { transcript: "আগামীকাল টাকা পাঠাবে বলেছে" },
+            0: {
+              isFinal: false,
+              length: 1,
+              0: { transcript: "আগামীকাল টাকা" },
+            },
           },
-        },
+        });
+      });
+      expect(screen.getByText("আগামীকাল টাকা")).toBeInTheDocument();
+
+      // Finalize text -> merges cleanly into textarea and clears interim
+      act(() => {
+        latestInstance!.onresult?.({
+          resultIndex: 0,
+          results: {
+            length: 1,
+            0: {
+              isFinal: true,
+              length: 1,
+              0: { transcript: "আগামীকাল টাকা পাঠাবে বলেছে" },
+            },
+          },
+        });
       });
 
       await waitFor(() => {
@@ -305,9 +335,9 @@ describe("Core UI flows", () => {
         );
       });
 
-      // Tap stop button
+      // Stop recording via button click
       await user.click(
-        screen.getByRole("button", { name: /শুনছি... থামাতে ট্যাপ করুন/ }),
+        screen.getByRole("button", { name: "Stop Recording (Ctrl+M)" }),
       );
       expect(latestInstance!.stop).toHaveBeenCalledTimes(1);
     } finally {

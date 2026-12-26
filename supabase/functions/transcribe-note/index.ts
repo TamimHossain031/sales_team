@@ -29,6 +29,7 @@ Deno.serve(async (req) => {
   const rawMime =
     typeof body.mime_type === "string" ? body.mime_type.trim() : "audio/webm";
   const cleanMime = rawMime.split(";")[0] || "audio/webm";
+  const languageCode = body.language_code === "en-US" ? "en-US" : "bn-BD";
 
   if (!audioBase64 || audioBase64.length > MAX_BASE64_LENGTH) {
     return reply({ error: "invalid audio payload" }, 400);
@@ -77,7 +78,7 @@ Deno.serve(async (req) => {
       generation_config: {
         transcription_config: {
           mode: "smart",
-          language_codes: ["bn-BD"],
+          language_codes: [languageCode],
         },
       },
       store: false,

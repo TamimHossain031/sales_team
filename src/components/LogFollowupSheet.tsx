@@ -1,9 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Sheet } from "./Sheet";
-import { TextArea } from "./Input";
 import { DateChips } from "./DateChips";
 import { Button } from "./Button";
-import { VoiceNoteButton } from "./VoiceNoteButton";
+import { VoiceTextArea } from "./VoiceTextArea";
 import { STATUS_LABELS } from "../lib/bangla";
 import { addDhakaDays, dhakaDateAtTenAM, getDhakaDateKey } from "../lib/dates";
 import { logFollowup } from "../services/leads";
@@ -102,20 +101,15 @@ export function LogFollowupSheet({
           </div>
         )}
 
-        <TextArea
+        <VoiceTextArea
           label="কী কথা হয়েছে?"
           placeholder="যেমন: আগামী সপ্তাহে অর্ডার কনফার্ম করবে বলেছে"
           value={note}
-          onChange={(e) => setNote(e.target.value)}
+          onChange={setNote}
           error={fieldErrors.note}
-          required
-        />
-
-        <VoiceNoteButton
           disabled={submitting}
-          onTranscript={(text) =>
-            setNote((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text))
-          }
+          required
+          enableShortcut={Boolean(lead)}
         />
 
         <div className="field">

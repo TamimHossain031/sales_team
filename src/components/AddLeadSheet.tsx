@@ -3,7 +3,7 @@ import { Sheet } from "./Sheet";
 import { Input } from "./Input";
 import { DateChips } from "./DateChips";
 import { Button } from "./Button";
-import { VoiceNoteButton } from "./VoiceNoteButton";
+import { VoiceTextArea } from "./VoiceTextArea";
 import { banglaToAsciiDigits } from "../lib/bangla";
 import { addDhakaDays, dhakaDateAtTenAM, getDhakaDateKey } from "../lib/dates";
 import { normalizeBDPhone } from "../lib/phone";
@@ -152,18 +152,14 @@ export function AddLeadSheet({ open, onClose, onCreated }: AddLeadSheetProps) {
           error={fieldErrors.nextFollowupAt}
         />
 
-        <Input
+        <VoiceTextArea
           label="এক লাইনের নোট"
           placeholder="যেমন: দাম জানতে চেয়েছে"
           value={note}
-          onChange={(e) => setNote(e.target.value)}
-        />
-
-        <VoiceNoteButton
+          onChange={setNote}
           disabled={submitting}
-          onTranscript={(text) =>
-            setNote((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text))
-          }
+          compact
+          enableShortcut={open}
         />
 
         <button
