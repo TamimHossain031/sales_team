@@ -123,7 +123,7 @@ export function VoiceTextArea({
                     <span className="voice-wave__bar" />
                   </span>
                   <span className="tabular-nums">
-                    {voice.useWebSpeech
+                    {voice.isStreaming
                       ? "শুনছি..."
                       : `রেকর্ড হচ্ছে ${formattedTimer}`}
                   </span>

@@ -228,6 +228,30 @@ export async function transcribeVoiceNote(
   return data.text;
 }
 
+export async function requestLiveTranscribeToken(
+  languageCode: "bn-BD" | "en-US" = "bn-BD",
+): Promise<{ token: string; model: string; languageCode: string }> {
+  const { data, error } = await supabase.functions.invoke(
+    "live-transcribe-token",
+    {
+      body: { language_code: languageCode },
+    },
+  );
+
+  const errCode = await readFunctionErrorCode(data, error);
+  if (errCode === "api_key_missing") {
+    throw new Error(
+      "লাইভ ভয়েসের জন্য Gemini API Key সেট করা হয়নি। ম্যানেজার টিম পেজ থেকে API Key যোগ করতে পারবেন।",
+    );
+  }
+
+  if (error || !data || typeof data.token !== "string") {
+    throw new Error("লাইভ ভয়েস সংযোগ তৈরি করা যায়নি।");
+  }
+
+  return data as { token: string; model: string; languageCode: string };
+}
+
 export async function fetchTeamData(): Promise<{
   profiles: Profile[];
   leads: Lead[];

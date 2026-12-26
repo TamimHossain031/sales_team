@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { transcribeVoiceNote } from "../services/leads";
+import { downsampleTo16kPcmBase64 } from "../lib/pcm";
+import {
+  requestLiveTranscribeToken,
+  transcribeVoiceNote,
+} from "../services/leads";
 
 export type VoiceLang = "bn-BD" | "en-US";
 export type VoiceStatus = "idle" | "recording" | "processing";
+export type VoiceEngine = "webspeech" | "gemini-live" | "recorder";
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -65,6 +70,8 @@ function blobToBase64(blob: Blob): Promise<string> {
 }
 
 const MAX_RECORD_SECONDS = 60;
+const GEMINI_LIVE_WS_BASE =
+  "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained";
 
 export interface UseVoiceToTextOptions {
   defaultLang?: VoiceLang;
@@ -84,7 +91,9 @@ export function useVoiceToText({
   const [interimText, setInterimText] = useState("");
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [fallbackToRecorder, setFallbackToRecorder] = useState(false);
+  const [engine, setEngine] = useState<VoiceEngine>(() =>
+    getSpeechRecognitionCtor() ? "webspeech" : "gemini-live",
+  );
 
   const onFinalRef = useRef(onFinalTranscript);
   onFinalRef.current = onFinalTranscript;
@@ -92,33 +101,80 @@ export function useVoiceToText({
   const langRef = useRef(lang);
   langRef.current = lang;
 
+  const engineRef = useRef(engine);
+  engineRef.current = engine;
+
+  // Web Speech refs
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  const finalizedIndexRef = useRef<number>(0);
+
+  // Gemini Live WebSocket + Web Audio refs
+  const wsRef = useRef<WebSocket | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const processorRef = useRef<ScriptProcessorNode | null>(null);
+  const liveStoppingRef = useRef(false);
+  const liveCloseTimerRef = useRef<number | null>(null);
+
+  // Batch MediaRecorder fallback refs
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
-  const finalizedIndexRef = useRef<number>(0);
 
   const speechCtor = getSpeechRecognitionCtor();
-  const hasMediaRecorder =
+  const hasAudioCapture =
     typeof navigator !== "undefined" &&
-    Boolean(navigator.mediaDevices?.getUserMedia) &&
-    typeof MediaRecorder !== "undefined";
+    Boolean(navigator.mediaDevices?.getUserMedia);
+  const hasMediaRecorder =
+    hasAudioCapture && typeof MediaRecorder !== "undefined";
 
-  const useWebSpeech = Boolean(speechCtor) && !fallbackToRecorder;
-  const isSupported = Boolean(speechCtor || hasMediaRecorder);
+  const isSupported = Boolean(speechCtor || hasAudioCapture);
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== null) {
       window.clearInterval(timerRef.current);
       timerRef.current = null;
     }
+    if (liveCloseTimerRef.current !== null) {
+      window.clearTimeout(liveCloseTimerRef.current);
+      liveCloseTimerRef.current = null;
+    }
   }, []);
 
   const stopStream = useCallback(() => {
+    if (processorRef.current) {
+      processorRef.current.disconnect();
+      processorRef.current.onaudioprocess = null;
+      processorRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      void audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
+    }
+  }, []);
+
+  const closeLiveWs = useCallback(() => {
+    if (liveCloseTimerRef.current !== null) {
+      window.clearTimeout(liveCloseTimerRef.current);
+      liveCloseTimerRef.current = null;
+    }
+    if (wsRef.current) {
+      const ws = wsRef.current;
+      wsRef.current = null;
+      ws.onopen = null;
+      ws.onmessage = null;
+      ws.onerror = null;
+      ws.onclose = null;
+      if (
+        ws.readyState === WebSocket.OPEN ||
+        ws.readyState === WebSocket.CONNECTING
+      ) {
+        ws.close();
+      }
     }
   }, []);
 
@@ -137,11 +193,40 @@ export function useVoiceToText({
       return;
     }
 
+    if (wsRef.current) {
+      liveStoppingRef.current = true;
+      setStatus("processing");
+      stopStream();
+
+      if (wsRef.current.readyState === WebSocket.OPEN) {
+        try {
+          wsRef.current.send(
+            JSON.stringify({ realtimeInput: { audioStreamEnd: true } }),
+          );
+        } catch {
+          // ignore
+        }
+        // Wait briefly for final transcript flush, then close cleanly
+        liveCloseTimerRef.current = window.setTimeout(() => {
+          closeLiveWs();
+          liveStoppingRef.current = false;
+          setInterimText("");
+          setStatus("idle");
+        }, 1800);
+      } else {
+        closeLiveWs();
+        liveStoppingRef.current = false;
+        setInterimText("");
+        setStatus("idle");
+      }
+      return;
+    }
+
     if (recorderRef.current && recorderRef.current.state !== "inactive") {
       setStatus("processing");
       recorderRef.current.stop();
     }
-  }, [clearTimer]);
+  }, [clearTimer, closeLiveWs, stopStream]);
 
   const startMediaRecorder = useCallback(async () => {
     setError(null);
@@ -225,6 +310,213 @@ export function useVoiceToText({
     }
   }, [clearTimer, stopRecording, stopStream]);
 
+  const startGeminiLiveStream = useCallback(async () => {
+    setError(null);
+    setInterimText("");
+    setSeconds(0);
+    liveStoppingRef.current = false;
+    setStatus("processing");
+
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      streamRef.current = stream;
+    } catch {
+      stopStream();
+      setError("মাইক্রোফোনের অনুমতি দিন, তারপর আবার চেষ্টা করুন।");
+      setStatus("idle");
+      return;
+    }
+
+    let tokenInfo: { token: string; model: string; languageCode: string };
+    try {
+      tokenInfo = await requestLiveTranscribeToken(langRef.current);
+    } catch (err) {
+      stopStream();
+      const msg = err instanceof Error ? err.message : "";
+      if (msg.includes("Gemini API Key")) {
+        setError(msg);
+        setStatus("idle");
+        return;
+      }
+      // Fall back to batch MediaRecorder if token minting fails transiently
+      if (hasMediaRecorder) {
+        setEngine("recorder");
+        void startMediaRecorder();
+      } else {
+        setError("লাইভ ভয়েস সংযোগ ব্যর্থ হয়েছে। আবার চেষ্টা করুন।");
+        setStatus("idle");
+      }
+      return;
+    }
+
+    const wsUrl = `${GEMINI_LIVE_WS_BASE}?access_token=${encodeURIComponent(tokenInfo.token)}`;
+    const ws = new WebSocket(wsUrl);
+    wsRef.current = ws;
+
+    let setupReady = false;
+    const pendingChunks: string[] = [];
+
+    const startAudioCapture = () => {
+      try {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext })
+            .webkitAudioContext;
+        const ctx = new AudioCtx();
+        audioCtxRef.current = ctx;
+
+        const source = ctx.createMediaStreamSource(stream);
+        // 4096 samples @ 48kHz ≈ 85ms chunks for low-latency streaming
+        const processor = ctx.createScriptProcessor(4096, 1, 1);
+        processorRef.current = processor;
+
+        processor.onaudioprocess = (event) => {
+          if (liveStoppingRef.current) return;
+          const input = event.inputBuffer.getChannelData(0);
+          const pcmBase64 = downsampleTo16kPcmBase64(input, ctx.sampleRate);
+
+          if (setupReady && ws.readyState === WebSocket.OPEN) {
+            ws.send(
+              JSON.stringify({
+                realtimeInput: {
+                  audio: {
+                    data: pcmBase64,
+                    mimeType: "audio/pcm;rate=16000",
+                  },
+                },
+              }),
+            );
+          } else if (pendingChunks.length < 30) {
+            pendingChunks.push(pcmBase64);
+          }
+        };
+
+        source.connect(processor);
+        processor.connect(ctx.destination);
+      } catch {
+        stopStream();
+        closeLiveWs();
+        setError("অডিও ক্যাপচার শুরু করা যায়নি।");
+        setStatus("idle");
+      }
+    };
+
+    ws.onopen = () => {
+      ws.send(
+        JSON.stringify({
+          setup: {
+            model: tokenInfo.model,
+            generationConfig: {
+              responseModalities: ["TEXT"],
+            },
+            inputAudioTranscription: {
+              languageCodes: [tokenInfo.languageCode],
+            },
+          },
+        }),
+      );
+      startAudioCapture();
+    };
+
+    ws.onmessage = async (event) => {
+      try {
+        const raw =
+          typeof event.data === "string"
+            ? event.data
+            : event.data instanceof Blob
+              ? await event.data.text()
+              : "";
+        if (!raw) return;
+
+        const msg = JSON.parse(raw) as {
+          setupComplete?: unknown;
+          serverContent?: {
+            interimInputTranscription?: { text?: string };
+            inputTranscription?: { text?: string };
+            turnComplete?: boolean;
+            generationComplete?: boolean;
+          };
+        };
+
+        if (msg.setupComplete && !setupReady) {
+          setupReady = true;
+          setStatus("recording");
+          while (pendingChunks.length > 0 && ws.readyState === WebSocket.OPEN) {
+            const chunk = pendingChunks.shift()!;
+            ws.send(
+              JSON.stringify({
+                realtimeInput: {
+                  audio: {
+                    data: chunk,
+                    mimeType: "audio/pcm;rate=16000",
+                  },
+                },
+              }),
+            );
+          }
+          return;
+        }
+
+        const sc = msg.serverContent;
+        if (!sc) return;
+
+        if (sc.interimInputTranscription?.text !== undefined) {
+          setInterimText(sc.interimInputTranscription.text.trim());
+        }
+
+        if (sc.inputTranscription?.text) {
+          const finalText = sc.inputTranscription.text.trim();
+          if (finalText) {
+            onFinalRef.current(finalText);
+          }
+          setInterimText("");
+        }
+
+        if (
+          liveStoppingRef.current &&
+          (sc.turnComplete || sc.generationComplete)
+        ) {
+          closeLiveWs();
+          liveStoppingRef.current = false;
+          setInterimText("");
+          setStatus("idle");
+        }
+      } catch {
+        // ignore malformed server frame
+      }
+    };
+
+    ws.onerror = () => {
+      stopStream();
+      closeLiveWs();
+      if (!setupReady && hasMediaRecorder) {
+        setEngine("recorder");
+        void startMediaRecorder();
+      } else {
+        setError("লাইভ ভয়েস সংযোগ বিচ্ছিন্ন হয়েছে। আবার চেষ্টা করুন।");
+        setInterimText("");
+        setStatus("idle");
+      }
+    };
+
+    ws.onclose = () => {
+      stopStream();
+      if (wsRef.current === ws) {
+        wsRef.current = null;
+      }
+      liveStoppingRef.current = false;
+      setInterimText("");
+      setStatus("idle");
+    };
+  }, [closeLiveWs, hasMediaRecorder, startMediaRecorder, stopStream]);
+
   const startWebSpeech = useCallback(() => {
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) return;
@@ -238,7 +530,7 @@ export function useVoiceToText({
     recognition.continuous = true;
     recognition.interimResults = true;
 
-    let switchedToFallback = false;
+    let switchedToLive = false;
 
     recognition.onresult = (event) => {
       let finalChunk = "";
@@ -263,19 +555,20 @@ export function useVoiceToText({
     };
 
     recognition.onerror = (event) => {
-      // Seamlessly switch to MediaRecorder + Gemini if browser Web Speech service fails
+      // Chromium forks (Brave, Arc, Edge, Linux Chromium) fail Web Speech API with
+      // "network" or "service-not-allowed". Seamlessly switch to real-time Gemini Live!
       if (
-        hasMediaRecorder &&
+        hasAudioCapture &&
         (event.error === "network" ||
           event.error === "service-not-allowed" ||
           event.error === "language-not-supported" ||
           event.error === "bad-grammar")
       ) {
-        switchedToFallback = true;
+        switchedToLive = true;
         recognitionRef.current = null;
-        setFallbackToRecorder(true);
+        setEngine("gemini-live");
         setInterimText("");
-        void startMediaRecorder();
+        void startGeminiLiveStream();
         return;
       }
 
@@ -295,7 +588,7 @@ export function useVoiceToText({
     };
 
     recognition.onend = () => {
-      if (switchedToFallback) return;
+      if (switchedToLive) return;
       setStatus("idle");
       setInterimText("");
       recognitionRef.current = null;
@@ -307,15 +600,15 @@ export function useVoiceToText({
       setStatus("recording");
     } catch {
       recognitionRef.current = null;
-      if (hasMediaRecorder) {
-        setFallbackToRecorder(true);
-        void startMediaRecorder();
+      if (hasAudioCapture) {
+        setEngine("gemini-live");
+        void startGeminiLiveStream();
       } else {
         setError("ভয়েস চালু করা যায়নি। আবার চেষ্টা করুন।");
         setStatus("idle");
       }
     }
-  }, [hasMediaRecorder, startMediaRecorder]);
+  }, [hasAudioCapture, startGeminiLiveStream]);
 
   const startRecording = useCallback(() => {
     if (disabled || status !== "idle") return;
@@ -323,12 +616,25 @@ export function useVoiceToText({
       setError("এই ব্রাউজারে ভয়েস ইনপুট সাপোর্ট করে না।");
       return;
     }
-    if (useWebSpeech) {
+
+    if (engineRef.current === "webspeech" && speechCtor) {
       startWebSpeech();
-    } else {
+    } else if (engineRef.current === "gemini-live" && hasAudioCapture) {
+      void startGeminiLiveStream();
+    } else if (hasMediaRecorder) {
       void startMediaRecorder();
     }
-  }, [disabled, isSupported, startMediaRecorder, startWebSpeech, status, useWebSpeech]);
+  }, [
+    disabled,
+    hasAudioCapture,
+    hasMediaRecorder,
+    isSupported,
+    speechCtor,
+    startGeminiLiveStream,
+    startMediaRecorder,
+    startWebSpeech,
+    status,
+  ]);
 
   const toggleRecording = useCallback(() => {
     if (disabled || status === "processing") return;
@@ -370,24 +676,26 @@ export function useVoiceToText({
         }
         recognitionRef.current = null;
       }
+      closeLiveWs();
       if (recorderRef.current && recorderRef.current.state !== "inactive") {
         recorderRef.current.onstop = null;
         recorderRef.current.stop();
       }
       stopStream();
     };
-  }, [clearTimer, stopStream]);
+  }, [clearTimer, closeLiveWs, stopStream]);
 
   return {
     lang,
     setLang,
     toggleLang,
     status,
+    engine,
+    isStreaming: engine !== "recorder",
     interimText,
     seconds,
     error,
     isSupported,
-    useWebSpeech,
     startRecording,
     stopRecording,
     toggleRecording,
