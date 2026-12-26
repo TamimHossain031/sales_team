@@ -176,6 +176,30 @@ export async function clearGeminiApiKey(): Promise<void> {
   }
 }
 
+export async function transcribeVoiceNote(
+  audioBase64: string,
+  mimeType: string,
+): Promise<string> {
+  const { data, error } = await supabase.functions.invoke("transcribe-note", {
+    body: {
+      audio_base64: audioBase64,
+      mime_type: mimeType,
+    },
+  });
+
+  if (data && typeof data.error === "string" && data.error === "api_key_missing") {
+    throw new Error(
+      "ভয়েস ট্রান্সক্রিপশনের জন্য Gemini API Key সেট করা হয়নি। ম্যানেজার টিম পেজ থেকে API Key যোগ করতে পারবেন।",
+    );
+  }
+
+  if (error || !data || typeof data.text !== "string") {
+    throw new Error("ভয়েস থেকে লেখা তৈরি করা যায়নি। আবার চেষ্টা করুন।");
+  }
+
+  return data.text;
+}
+
 export async function fetchTeamData(): Promise<{
   profiles: Profile[];
   leads: Lead[];

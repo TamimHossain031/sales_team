@@ -236,4 +236,83 @@ describe("Core UI flows", () => {
     expect(await screen.findByText("সেট করা আছে (••••9876)")).toBeInTheDocument();
     expect(input).toHaveValue("");
   });
+
+  it("dictates Bangla voice note into LogFollowupSheet via SpeechRecognition", async () => {
+    const user = userEvent.setup();
+    let latestInstance: {
+      lang: string;
+      onresult: ((e: unknown) => void) | null;
+      onend: (() => void) | null;
+      start: ReturnType<typeof vi.fn>;
+      stop: ReturnType<typeof vi.fn>;
+      abort: ReturnType<typeof vi.fn>;
+    } | null = null;
+
+    class MockSpeechRecognition {
+      lang = "";
+      continuous = false;
+      interimResults = false;
+      onresult: ((e: unknown) => void) | null = null;
+      onerror: ((e: unknown) => void) | null = null;
+      onend: (() => void) | null = null;
+      start = vi.fn();
+      stop = vi.fn(() => {
+        this.onend?.();
+      });
+      abort = vi.fn();
+      constructor() {
+        latestInstance = this;
+      }
+    }
+
+    (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition =
+      MockSpeechRecognition;
+
+    try {
+      render(
+        <ToastProvider>
+          <LogFollowupSheet
+            lead={sampleLead}
+            onClose={vi.fn()}
+            onLogged={vi.fn()}
+          />
+        </ToastProvider>,
+      );
+
+      const voiceBtn = screen.getByRole("button", { name: /ভয়েস দিয়ে বলুন/ });
+      await user.click(voiceBtn);
+
+      expect(latestInstance).not.toBeNull();
+      expect(latestInstance!.lang).toBe("bn-BD");
+      expect(latestInstance!.start).toHaveBeenCalledTimes(1);
+
+      // Simulate final Bangla speech result
+      latestInstance!.onresult?.({
+        resultIndex: 0,
+        results: {
+          length: 1,
+          0: {
+            isFinal: true,
+            length: 1,
+            0: { transcript: "আগামীকাল টাকা পাঠাবে বলেছে" },
+          },
+        },
+      });
+
+      await waitFor(() => {
+        expect(screen.getByLabelText("কী কথা হয়েছে?")).toHaveValue(
+          "আগামীকাল টাকা পাঠাবে বলেছে",
+        );
+      });
+
+      // Tap stop button
+      await user.click(
+        screen.getByRole("button", { name: /শুনছি... থামাতে ট্যাপ করুন/ }),
+      );
+      expect(latestInstance!.stop).toHaveBeenCalledTimes(1);
+    } finally {
+      delete (window as unknown as { SpeechRecognition?: unknown })
+        .SpeechRecognition;
+    }
+  });
 });

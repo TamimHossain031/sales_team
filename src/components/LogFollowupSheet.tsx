@@ -3,6 +3,7 @@ import { Sheet } from "./Sheet";
 import { TextArea } from "./Input";
 import { DateChips } from "./DateChips";
 import { Button } from "./Button";
+import { VoiceNoteButton } from "./VoiceNoteButton";
 import { STATUS_LABELS } from "../lib/bangla";
 import { addDhakaDays, dhakaDateAtTenAM, getDhakaDateKey } from "../lib/dates";
 import { logFollowup } from "../services/leads";
@@ -108,6 +109,13 @@ export function LogFollowupSheet({
           onChange={(e) => setNote(e.target.value)}
           error={fieldErrors.note}
           required
+        />
+
+        <VoiceNoteButton
+          disabled={submitting}
+          onTranscript={(text) =>
+            setNote((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text))
+          }
         />
 
         <div className="field">
