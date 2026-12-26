@@ -1,0 +1,76 @@
+.team-header {
+  padding: 0 var(--space-4) var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.team-header__sub {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.team-table-wrap {
+  background-color: var(--surface);
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+}
+
+.team-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.team-table th,
+.team-table td {
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+
+.team-table tr:last-child td {
+  border-bottom: none;
+}
+
+.team-table th {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.team-table__num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.team-rep__name {
+  font-family: var(--font-heading);
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.team-rep__role {
+  display: block;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.team-overdue--late {
+  color: var(--late);
+  font-weight: 600;
+}
+
+.team-overdue--ok {
+  color: var(--done);
+  font-weight: 600;
+}
+
+.team-ontime__detail {
+  display: block;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}

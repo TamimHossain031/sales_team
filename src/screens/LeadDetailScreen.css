@@ -1,0 +1,130 @@
+.detail-back {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--space-4);
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--primary);
+}
+
+.detail-card {
+  background-color: var(--surface);
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.detail-card__top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.detail-badge {
+  flex-shrink: 0;
+  padding: 2px var(--space-2);
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.detail-badge--open {
+  color: var(--today);
+  border-color: var(--today);
+}
+
+.detail-badge--won {
+  color: var(--done);
+  border-color: var(--done);
+}
+
+.detail-badge--lost {
+  color: var(--muted);
+  border-color: var(--line);
+}
+
+.detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.detail-grid dt {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.detail-grid dd {
+  margin: 2px 0 0;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.detail-note {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+  color: var(--ink);
+}
+
+.detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.detail-actions > * {
+  flex: 1;
+  min-width: 140px;
+}
+
+.history-section {
+  margin-top: var(--space-5);
+}
+
+.history-section__title {
+  padding: 0 var(--space-4) var(--space-2);
+  font-size: var(--text-base);
+  color: var(--muted);
+}
+
+.history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background-color: var(--surface);
+  border-top: 1px solid var(--line);
+}
+
+.history-item {
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.history-item__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.history-item__tag--ontime {
+  color: var(--done);
+  font-weight: 600;
+}
+
+.history-item__tag--late {
+  color: var(--late);
+  font-weight: 600;
+}

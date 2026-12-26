@@ -1,0 +1,105 @@
+.lead-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  background-color: var(--surface);
+  border-bottom: 1px solid var(--line);
+  border-radius: var(--radius-row);
+  padding: var(--space-3) var(--space-4);
+  transition: background-color var(--motion-fast);
+}
+
+.lead-row:hover {
+  background-color: var(--surface-hover);
+}
+
+.lead-row__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+  background: transparent;
+  border: none;
+  padding: var(--space-1) 0;
+  color: inherit;
+}
+
+.lead-row__top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.lead-row__name {
+  font-family: var(--font-heading);
+  font-size: var(--text-md);
+  font-weight: 600;
+  line-height: var(--lh-heading);
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lead-row__meta {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.lead-row__meta--overdue {
+  color: var(--late);
+}
+
+.lead-row__meta--today {
+  color: var(--today);
+}
+
+.lead-row__meta--upcoming,
+.lead-row__meta--later,
+.lead-row__meta--lost {
+  color: var(--muted);
+}
+
+.lead-row__meta--won {
+  color: var(--done);
+}
+
+.lead-row__note {
+  font-size: var(--text-base);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lead-row__wa {
+  flex-shrink: 0;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line);
+  background-color: var(--surface);
+  color: var(--ink);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    background-color var(--motion-fast),
+    border-color var(--motion-fast);
+}
+
+.lead-row__wa:hover {
+  background-color: var(--surface-hover);
+  border-color: var(--primary);
+  color: var(--primary);
+}

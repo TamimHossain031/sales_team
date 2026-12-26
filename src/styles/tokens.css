@@ -1,0 +1,93 @@
+/* Follow-up Design System Tokens — DESIGN.md */
+
+:root {
+  /* Color tokens — Light */
+  --bg: #F3F5F8;
+  --surface: #FFFFFF;
+  --ink: #172033;
+  --muted: #5B667A;
+  --line: #DCE1EA;
+  --primary: #2747C7;
+  --on-primary: #FFFFFF;
+  --late: #B42336;
+  --today: #8A5200;
+  --done: #146C4A;
+
+  /* Subtle interactive tints (derived strictly from tokens) */
+  --surface-hover: #EBEEF4;
+  --primary-hover: #1E39A8;
+  --primary-active: #182F8C;
+  --backdrop: rgba(16, 23, 34, 0.48);
+
+  /* Typography */
+  --font-heading: "Anek Bangla", sans-serif;
+  --font-body: "Hind Siliguri", sans-serif;
+
+  --text-xs: 13px;
+  --text-base: 16px;
+  --text-md: 18px;
+  --text-lg: 22px;
+  --text-xl: 28px;
+
+  --lh-body: 1.6;
+  --lh-heading: 1.35;
+
+  /* Spacing scale: 4, 8, 12, 16, 24, 32 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  /* Radii */
+  --radius-row: 0px;
+  --radius-control: 8px;
+  --radius-sheet: 16px;
+
+  /* Elevation — shadows only on sheets and toasts */
+  --shadow-sheet: 0 -8px 28px rgba(16, 23, 34, 0.16);
+  --shadow-dialog: 0 16px 40px rgba(16, 23, 34, 0.22);
+  --shadow-toast: 0 8px 24px rgba(16, 23, 34, 0.22);
+
+  /* Layout */
+  --max-width-rep: 640px;
+  --max-width-manager: 1040px;
+  --nav-height: 60px;
+
+  /* Motion: 150-200ms ease-out */
+  --motion-fast: 150ms ease-out;
+  --motion-base: 200ms ease-out;
+
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #101722;
+    --surface: #19222F;
+    --ink: #E9EDF5;
+    --muted: #A3AEC2;
+    --line: #2C3748;
+    --primary: #93A9FF;
+    --on-primary: #101722;
+    --late: #FF8C98;
+    --today: #F5B95C;
+    --done: #62CFA2;
+
+    --surface-hover: #212D3E;
+    --primary-hover: #A8BAFF;
+    --primary-active: #7D96FA;
+    --backdrop: rgba(4, 8, 15, 0.68);
+    --shadow-sheet: 0 -8px 32px rgba(0, 0, 0, 0.45);
+    --shadow-dialog: 0 16px 48px rgba(0, 0, 0, 0.55);
+    --shadow-toast: 0 8px 28px rgba(0, 0, 0, 0.5);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-fast: 0ms;
+    --motion-base: 0ms;
+  }
+}

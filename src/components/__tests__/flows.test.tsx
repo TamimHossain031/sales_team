@@ -1,0 +1,190 @@
+import { describe, expect, it, vi, beforeEach } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
+import { ToastProvider } from "../../context/ToastContext";
+import { AddLeadSheet } from "../AddLeadSheet";
+import { LogFollowupSheet } from "../LogFollowupSheet";
+import { DraftMessageSheet } from "../DraftMessageSheet";
+import { AppShell } from "../AppShell";
+import type { Lead } from "../../types/database";
+
+const createLeadMock = vi.fn();
+const logFollowupMock = vi.fn();
+const requestDraftMessageMock = vi.fn();
+
+vi.mock("../../services/leads", () => ({
+  createLead: (...args: unknown[]) => createLeadMock(...args),
+  logFollowup: (...args: unknown[]) => logFollowupMock(...args),
+  requestDraftMessage: (...args: unknown[]) => requestDraftMessageMock(...args),
+}));
+
+const authState = {
+  isManager: false,
+  signOut: vi.fn(),
+};
+
+vi.mock("../../context/AuthContext", () => ({
+  useAuth: () => authState,
+}));
+
+const sampleLead: Lead = {
+  id: "lead-1",
+  owner_id: "rep-1",
+  name: "রহিম ট্রেডার্স",
+  phone: "8801712345678",
+  note: "দাম জানতে চেয়েছে",
+  budget: 50000,
+  buy_by: null,
+  status: "open",
+  next_followup_at: "2026-12-26T10:00:00+06:00",
+  created_at: "2026-12-20T10:00:00+06:00",
+};
+
+describe("Core UI flows", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    authState.isManager = false;
+  });
+
+  it("normalizes Bangla phone digits in AddLeadSheet and preserves text on error", async () => {
+    const user = userEvent.setup();
+    createLeadMock.mockRejectedValueOnce(new Error("সার্ভার এরর"));
+
+    render(
+      <ToastProvider>
+        <AddLeadSheet open onClose={vi.fn()} onCreated={vi.fn()} />
+      </ToastProvider>,
+    );
+
+    await user.type(screen.getByLabelText("নাম"), "সালমান এন্টারপ্রাইজ");
+    await user.type(screen.getByLabelText("ফোন নম্বর"), "০১৭১২৩৪৫৬৭৮");
+    await user.type(screen.getByLabelText("এক লাইনের নোট"), "ক্যাটালগ চেয়েছে");
+
+    // Expand "আরও তথ্য"
+    await user.click(screen.getByRole("button", { name: "+ আরও তথ্য" }));
+    await user.type(screen.getByLabelText("বাজেট (টাকা)"), "২৫০০০");
+
+    await user.click(screen.getByRole("button", { name: "সেভ করুন" }));
+
+    await waitFor(() => {
+      expect(createLeadMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: "সালমান এন্টারপ্রাইজ",
+          phone: "8801712345678",
+          note: "ক্যাটালগ চেয়েছে",
+          budget: 25000,
+        }),
+      );
+    });
+
+    // Keeps typed text on error per DESIGN.md
+    expect(screen.getByRole("alert")).toHaveTextContent("সার্ভার এরর");
+    expect(screen.getByLabelText("নাম")).toHaveValue("সালমান এন্টারপ্রাইজ");
+  });
+
+  it("closes Sheet on Escape key", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+
+    render(
+      <ToastProvider>
+        <AddLeadSheet open onClose={onClose} onCreated={vi.fn()} />
+      </ToastProvider>,
+    );
+
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows logging won/lost without a next date and calls log_followup", async () => {
+    const user = userEvent.setup();
+    logFollowupMock.mockResolvedValueOnce(undefined);
+    const onLogged = vi.fn();
+
+    render(
+      <ToastProvider>
+        <LogFollowupSheet
+          lead={sampleLead}
+          onClose={vi.fn()}
+          onLogged={onLogged}
+        />
+      </ToastProvider>,
+    );
+
+    await user.type(
+      screen.getByLabelText("কী কথা হয়েছে?"),
+      "অর্ডার কনফার্ম হয়েছে",
+    );
+    await user.click(screen.getByRole("button", { name: "জিতেছি" }));
+    await user.click(screen.getByRole("button", { name: "লগ করুন" }));
+
+    await waitFor(() => {
+      expect(logFollowupMock).toHaveBeenCalledWith({
+        leadId: "lead-1",
+        note: "অর্ডার কনফার্ম হয়েছে",
+        nextFollowupAt: null,
+        status: "won",
+      });
+    });
+    expect(onLogged).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens wa.me with edited Bangla draft and prompts to log follow-up", async () => {
+    const user = userEvent.setup();
+    requestDraftMessageMock.mockResolvedValueOnce("আসসালামু আলাইকুম রহিম ভাই");
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    const onRequestLog = vi.fn();
+
+    render(
+      <DraftMessageSheet
+        lead={sampleLead}
+        onClose={vi.fn()}
+        onRequestLogFollowup={onRequestLog}
+      />,
+    );
+
+    const textarea = await screen.findByLabelText("মেসেজ (প্রয়োজনে বদলে নিন)");
+    expect(textarea).toHaveValue("আসসালামু আলাইকুম রহিম ভাই");
+
+    await user.click(screen.getByRole("button", { name: "WhatsApp-এ খুলুন" }));
+
+    expect(openSpy).toHaveBeenCalledWith(
+      `https://wa.me/8801712345678?text=${encodeURIComponent("আসসালামু আলাইকুম রহিম ভাই")}`,
+      "_blank",
+      "noopener,noreferrer",
+    );
+
+    // Must not auto-log; shows prompt to log follow-up
+    expect(logFollowupMock).not.toHaveBeenCalled();
+    expect(
+      screen.getByText(/WhatsApp খোলা হয়েছে — এটি ফলো-আপ হিসেবে লগ হয়নি/),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "ফলো-আপ লগ করুন" }));
+    expect(onRequestLog).toHaveBeenCalledWith(sampleLead);
+    openSpy.mockRestore();
+  });
+
+  it("hides Team tab for reps and shows Team tab for managers", () => {
+    authState.isManager = false;
+    const { rerender } = render(
+      <MemoryRouter>
+        <AppShell>
+          <div>content</div>
+        </AppShell>
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole("link", { name: "টিম" })).not.toBeInTheDocument();
+
+    authState.isManager = true;
+    rerender(
+      <MemoryRouter>
+        <AppShell>
+          <div>content</div>
+        </AppShell>
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("link", { name: "টিম" })).toBeInTheDocument();
+  });
+});

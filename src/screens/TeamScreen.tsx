@@ -1,0 +1,129 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Navigate } from "react-router-dom";
+import { AppShell } from "../components/AppShell";
+import { EmptyState, ErrorState, SkeletonList } from "../components/States";
+import { useAuth } from "../context/AuthContext";
+import { asciiToBanglaDigits } from "../lib/bangla";
+import { computeTeamMetrics } from "../lib/metrics";
+import { fetchTeamData } from "../services/leads";
+import type { Activity, Lead, Profile } from "../types/database";
+import "./TeamScreen.css";
+
+export function TeamScreen() {
+  const { isManager, loading: authLoading } = useAuth();
+
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [leads, setLeads] = useState<Lead[]>([]);
+  const [activities, setActivities] = useState<Activity[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await fetchTeamData();
+      setProfiles(data.profiles);
+      setLeads(data.leads);
+      setActivities(data.activities);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "টিমের তথ্য লোড করা যায়নি।",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isManager) {
+      void load();
+    }
+  }, [isManager, load]);
+
+  const metrics = useMemo(
+    () => computeTeamMetrics(profiles, leads, activities),
+    [profiles, leads, activities],
+  );
+
+  if (!authLoading && !isManager) {
+    return <Navigate to="/" replace />;
+  }
+
+  return (
+    <AppShell wide>
+      <div className="team-header">
+        <h1>টিম ফলো-আপ</h1>
+        <p className="team-header__sub">
+          প্রতিটি সেলস রেপ-এর বাকি ফলো-আপ ও গত ১৪ দিনের সময়মতো ফলো-আপের হার
+        </p>
+      </div>
+
+      {loading ? (
+        <SkeletonList rows={4} />
+      ) : error ? (
+        <ErrorState message={error} onRetry={() => void load()} />
+      ) : metrics.length === 0 ? (
+        <EmptyState title="কোনো টিম সদস্য পাওয়া যায়নি" />
+      ) : (
+        <div className="team-table-wrap">
+          <table className="team-table">
+            <thead>
+              <tr>
+                <th scope="col">সেলস রেপ</th>
+                <th scope="col" className="team-table__num">
+                  বাকি পড়ে আছে
+                </th>
+                <th scope="col" className="team-table__num">
+                  সময়মতো (১৪ দিন)
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {metrics.map((row) => (
+                <tr key={row.profile.id}>
+                  <td>
+                    <span className="team-rep__name">
+                      {row.profile.full_name || "নাম যুক্ত নেই"}
+                    </span>
+                    {row.profile.role === "manager" && (
+                      <span className="team-rep__role">ম্যানেজার</span>
+                    )}
+                  </td>
+                  <td className="team-table__num tabular-nums">
+                    <span
+                      className={
+                        row.overdueCount > 0
+                          ? "team-overdue--late"
+                          : "team-overdue--ok"
+                      }
+                    >
+                      {row.overdueCount > 0
+                        ? `${asciiToBanglaDigits(row.overdueCount)}টি বাকি`
+                        : "০ বাকি"}
+                    </span>
+                  </td>
+                  <td className="team-table__num tabular-nums">
+                    {row.onTimePercent !== null ? (
+                      <>
+                        <strong>
+                          {asciiToBanglaDigits(row.onTimePercent)}%
+                        </strong>
+                        <span className="team-ontime__detail">
+                          {asciiToBanglaDigits(row.onTimeCount)}/
+                          {asciiToBanglaDigits(row.totalLogged14d)}
+                        </span>
+                      </>
+                    ) : (
+                      <span>—</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </AppShell>
+  );
+}

@@ -1,0 +1,173 @@
+import { supabase } from "../lib/supabase";
+import { banglaToAsciiDigits } from "../lib/bangla";
+import type {
+  Activity,
+  Lead,
+  LeadStatus,
+  LeadWithActivities,
+  Profile,
+} from "../types/database";
+
+export interface CreateLeadInput {
+  name: string;
+  phone: string;
+  note: string;
+  next_followup_at: string;
+  budget: number | null;
+  buy_by: string | null;
+}
+
+export interface LogFollowupInput {
+  leadId: string;
+  note: string;
+  nextFollowupAt: string | null;
+  status: LeadStatus;
+}
+
+export async function fetchOpenLeads(): Promise<Lead[]> {
+  const { data, error } = await supabase
+    .from("leads")
+    .select(
+      "id, owner_id, name, phone, note, budget, buy_by, status, next_followup_at, created_at",
+    )
+    .eq("status", "open")
+    .order("next_followup_at", { ascending: true });
+
+  if (error) {
+    throw new Error("ফলো-আপ তালিকা লোড করা যায়নি।");
+  }
+  return (data ?? []) as Lead[];
+}
+
+export async function fetchAllLeads(params: {
+  status: LeadStatus | "all";
+  search: string;
+}): Promise<Lead[]> {
+  let query = supabase
+    .from("leads")
+    .select(
+      "id, owner_id, name, phone, note, budget, buy_by, status, next_followup_at, created_at",
+    )
+    .order("created_at", { ascending: false });
+
+  if (params.status !== "all") {
+    query = query.eq("status", params.status);
+  }
+
+  const { data, error } = await query;
+  if (error) {
+    throw new Error("লিডের তালিকা লোড করা যায়নি।");
+  }
+
+  const rows = (data ?? []) as Lead[];
+  const q = params.search.trim();
+  if (!q) return rows;
+
+  const lowerQ = q.toLowerCase();
+  const digitQ = banglaToAsciiDigits(q).replace(/\D/g, "");
+
+  return rows.filter((lead) => {
+    const matchesName = lead.name.toLowerCase().includes(lowerQ);
+    const matchesPhone = digitQ.length > 0 && lead.phone.includes(digitQ);
+    return matchesName || matchesPhone;
+  });
+}
+
+export async function fetchLeadDetail(
+  leadId: string,
+): Promise<LeadWithActivities | null> {
+  const { data, error } = await supabase
+    .from("leads")
+    .select(
+      "id, owner_id, name, phone, note, budget, buy_by, status, next_followup_at, created_at, activities(id, lead_id, author_id, note, due_at, created_at)",
+    )
+    .eq("id", leadId)
+    .order("created_at", { referencedTable: "activities", ascending: false })
+    .maybeSingle();
+
+  if (error) {
+    throw new Error("লিডের বিস্তারিত তথ্য লোড করা যায়নি।");
+  }
+  if (!data) return null;
+  return data as LeadWithActivities;
+}
+
+export async function createLead(input: CreateLeadInput): Promise<Lead> {
+  const { data, error } = await supabase
+    .from("leads")
+    .insert({
+      name: input.name.trim(),
+      phone: input.phone,
+      note: input.note.trim(),
+      next_followup_at: input.next_followup_at,
+      budget: input.budget,
+      buy_by: input.buy_by,
+      status: "open",
+    })
+    .select(
+      "id, owner_id, name, phone, note, budget, buy_by, status, next_followup_at, created_at",
+    )
+    .single();
+
+  if (error) {
+    throw new Error("নতুন লিড সেভ করা যায়নি। আবার চেষ্টা করুন।");
+  }
+  return data as Lead;
+}
+
+export async function logFollowup(input: LogFollowupInput): Promise<void> {
+  const { error } = await supabase.rpc("log_followup", {
+    p_lead: input.leadId,
+    p_note: input.note.trim(),
+    p_next: input.status === "open" ? input.nextFollowupAt : null,
+    p_status: input.status,
+  });
+
+  if (error) {
+    throw new Error("ফলো-আপ লগ করা যায়নি। আবার চেষ্টা করুন।");
+  }
+}
+
+export async function requestDraftMessage(leadId: string): Promise<string> {
+  const { data, error } = await supabase.functions.invoke("draft-message", {
+    body: { lead_id: leadId },
+  });
+
+  if (error || !data || typeof data.draft !== "string") {
+    throw new Error("মেসেজ তৈরি করা যায়নি। আবার চেষ্টা করুন বা নিজে লিখুন।");
+  }
+
+  return data.draft;
+}
+
+export async function fetchTeamData(): Promise<{
+  profiles: Profile[];
+  leads: Lead[];
+  activities: Activity[];
+}> {
+  const since = new Date(Date.now() - 16 * 86_400_000).toISOString();
+
+  const [profilesRes, leadsRes, activitiesRes] = await Promise.all([
+    supabase.from("profiles").select("id, full_name, role"),
+    supabase
+      .from("leads")
+      .select(
+        "id, owner_id, name, phone, note, budget, buy_by, status, next_followup_at, created_at",
+      )
+      .eq("status", "open"),
+    supabase
+      .from("activities")
+      .select("id, lead_id, author_id, note, due_at, created_at")
+      .gte("created_at", since),
+  ]);
+
+  if (profilesRes.error || leadsRes.error || activitiesRes.error) {
+    throw new Error("টিমের তথ্য লোড করা যায়নি।");
+  }
+
+  return {
+    profiles: (profilesRes.data ?? []) as Profile[],
+    leads: (leadsRes.data ?? []) as Lead[],
+    activities: (activitiesRes.data ?? []) as Activity[],
+  };
+}
