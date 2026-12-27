@@ -1,5 +1,4 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { GoogleGenAI } from "npm:@google/genai";
 
 const cors = {
   "Access-Control-Allow-Origin": "*", // production: set your app's domain
@@ -12,7 +11,6 @@ interface CatalogRow {
   id: string;
   name: string;
   aliases: string;
-  category: string;
   unit: string;
   unit_price: number | null;
 }
@@ -20,6 +18,24 @@ interface CatalogRow {
 interface ShopRow {
   id: string;
   name: string;
+}
+
+interface InteractionResponse {
+  steps?: Array<{
+    type?: string;
+    content?: Array<{ type?: string; text?: string }>;
+  }>;
+}
+
+function extractOutputText(data: InteractionResponse): string {
+  const parts: string[] = [];
+  for (const step of data.steps ?? []) {
+    if (step.type !== "model_output") continue;
+    for (const item of step.content ?? []) {
+      if (item.type === "text" && item.text) parts.push(item.text);
+    }
+  }
+  return parts.join("").trim();
 }
 
 function extractJsonObject(raw: string): Record<string, unknown> | null {
@@ -47,11 +63,6 @@ Deno.serve(async (req) => {
     global: { headers: { Authorization: req.headers.get("Authorization") ?? "" } },
   });
 
-  const {
-    data: { user },
-  } = await db.auth.getUser();
-  if (!user) return reply({ error: "unauthorized" }, 401);
-
   const body = await req.json().catch(() => ({}));
   const transcript =
     typeof body.transcript === "string" ? body.transcript.trim() : "";
@@ -64,41 +75,41 @@ Deno.serve(async (req) => {
     return reply({ error: "transcript required" }, 400);
   }
 
-  // Resolve Gemini API key from manager-configured app_secrets, falling back to env secret
-  let apiKey = "";
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (serviceRoleKey) {
-    const adminDb = createClient(supabaseUrl, serviceRoleKey);
-    const { data: secretRow } = await adminDb
-      .from("app_secrets")
-      .select("value")
-      .eq("key", "gemini_api_key")
-      .maybeSingle();
-    if (secretRow?.value) {
-      apiKey = secretRow.value.trim();
-    }
-  }
-  if (!apiKey) {
-    apiKey = (Deno.env.get("GEMINI_API_KEY") ?? "").trim();
-  }
-  if (!apiKey) {
-    return reply({ error: "api_key_missing" }, 503);
-  }
+  const adminDb = serviceRoleKey
+    ? createClient(supabaseUrl, serviceRoleKey)
+    : null;
 
-  // Fetch active catalog and caller's visible shops (RLS enforced on leads)
-  const [productsRes, shopsRes] = await Promise.all([
+  // Run auth check, API key lookup, catalog fetch, and shop fetch in parallel (1 roundtrip)
+  const [userRes, secretRes, productsRes, shopsRes] = await Promise.all([
+    db.auth.getUser(),
+    adminDb
+      ? adminDb
+          .from("app_secrets")
+          .select("value")
+          .eq("key", "gemini_api_key")
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
     db
       .from("products")
-      .select("id, name, aliases, category, unit, unit_price")
+      .select("id, name, aliases, unit, unit_price")
       .eq("is_active", true)
       .order("name", { ascending: true })
-      .limit(300),
+      .limit(250),
     db
       .from("leads")
       .select("id, name")
       .order("created_at", { ascending: false })
-      .limit(200),
+      .limit(150),
   ]);
+
+  if (!userRes.data.user) return reply({ error: "unauthorized" }, 401);
+
+  const apiKey =
+    (secretRes.data?.value ?? Deno.env.get("GEMINI_API_KEY") ?? "").trim();
+  if (!apiKey) {
+    return reply({ error: "api_key_missing" }, 503);
+  }
 
   const catalog = (productsRes.data ?? []) as CatalogRow[];
   const shops = (shopsRes.data ?? []) as ShopRow[];
@@ -106,45 +117,56 @@ Deno.serve(async (req) => {
   const catalogById = new Map(catalog.map((p) => [p.id, p]));
   const shopById = new Map(shops.map((s) => [s.id, s]));
 
+  // Compact payload to minimize input tokens and latency
+  const compactCatalog = catalog.map((p) =>
+    p.aliases
+      ? { id: p.id, n: p.name, a: p.aliases, u: p.unit }
+      : { id: p.id, n: p.name, u: p.unit },
+  );
+  const compactShops = shops.map((s) => ({ id: s.id, n: s.name }));
+
   const systemInstruction =
-    "You are an AI sales order memo parser for Bangladeshi field sales reps (SRs). " +
-    "Given a Bangla/Banglish/English voice transcript, a company product catalog, and existing shop names, " +
-    "extract the shop name, any ordered products with quantities and units, and any follow-up timing. " +
-    "Fuzzy-match spoken product names (including Bangla nicknames, Banglish spelling, partial names, or aliases) " +
-    "to the closest matching product in `catalog` and return its exact `product_id`. " +
-    "If a spoken product is clearly not in `catalog`, set `product_id` to null and keep the spoken `product_name`. " +
-    "Fuzzy-match the spoken shop name to `shops` and return `matched_lead_id` (or null if new/unknown; if `current_lead_id` is given and no different shop is spoken, keep `current_lead_id`). " +
-    "Convert Bangla number words/digits (যেমন 'দুই', '২৪', 'এক ডজন' = 12) to numeric `quantity`. " +
-    "Use Bangla units like 'পিস', 'কার্টন', 'প্যাকেট', 'কেজি', 'ডজন', 'লিটার', 'বক্স'. " +
-    "Return ONLY valid JSON with this exact shape (no markdown, no explanation): " +
-    '{"intent":"order|followup|both","shop_name":"string","matched_lead_id":"uuid or null","next_followup_days":"integer or null","note":"short Bangla summary","items":[{"product_id":"uuid or null","product_name":"string","quantity":1,"unit":"পিস"}]}';
+    "Parse Bangladeshi sales rep Bangla/English voice order memo into JSON ONLY (no markdown). " +
+    "Fuzzy-match spoken product names/aliases to `catalog` (`n`=name, `a`=aliases, `u`=unit) and return its `id` as `product_id` (or null if unmatched). " +
+    "Fuzzy-match spoken shop name to `shops` and return `matched_lead_id` (keep `current_lead_id` if no other shop spoken). " +
+    "Convert Bangla numbers/words to numeric `quantity`. Use Bangla units (পিস/কার্টন/প্যাকেট/কেজি/ডজন/লিটার/বক্স). " +
+    'Schema: {"intent":"order|followup|both","shop_name":"","matched_lead_id":null,"next_followup_days":null,"note":"","items":[{"product_id":null,"product_name":"","quantity":1,"unit":"পিস"}]}';
 
   try {
-    const ai = new GoogleGenAI({ apiKey });
-    const interaction = await ai.interactions.create({
-      model: Deno.env.get("AI_MODEL") ?? "gemini-helium",
-      system_instruction: systemInstruction,
-      input: JSON.stringify({
-        transcript,
-        current_lead_id: currentLeadId,
-        shops,
-        catalog: catalog.map((p) => ({
-          id: p.id,
-          name: p.name,
-          aliases: p.aliases,
-          category: p.category,
-          unit: p.unit,
-        })),
-      }),
-      store: false,
-    });
+    const model = Deno.env.get("AI_MODEL") ?? "gemini-3.5-flash-lite";
+    const res = await fetch(
+      "https://generativelanguage.googleapis.com/v1/interactions",
+      {
+        method: "POST",
+        headers: {
+          "x-goog-api-key": apiKey,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model,
+          system_instruction: systemInstruction,
+          input: JSON.stringify({
+            transcript,
+            current_lead_id: currentLeadId,
+            shops: compactShops,
+            catalog: compactCatalog,
+          }),
+          generation_config: {
+            thinking_level: "minimal",
+            max_output_tokens: 512,
+          },
+          store: false,
+        }),
+      },
+    );
 
-    const parsed = extractJsonObject(interaction.output_text ?? "");
+    if (!res.ok) return reply({ error: "parse_failed" }, 502);
+    const interaction = (await res.json()) as InteractionResponse;
+    const parsed = extractJsonObject(extractOutputText(interaction));
     if (!parsed) {
       return reply({ error: "parse_failed" }, 502);
     }
 
-    // Validate matched_lead_id against real RLS-visible shops
     const rawLeadId =
       typeof parsed.matched_lead_id === "string" &&
       shopById.has(parsed.matched_lead_id)
